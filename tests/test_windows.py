@@ -268,7 +268,6 @@ def godot_on_windows():
 
 
 @needs_windows
-@needs_windows
 def test_sync_renames_in_case_on_a_windows_drive():
     # On a Windows drive, renaming Player.gd to player.gd alone does nothing, and the next pass would remove the file.
     base = windows.root() / "test-case-rename"
@@ -295,6 +294,7 @@ def test_a_guard_that_isnt_loaded_stops_the_harness():
         assert "if not Common.windows_guarded():\n\t\tquit(71)" in text[start:start + 200], script
 
 
+@needs_windows
 def test_capture_on_windows(tmp_path):
     out = gdh("capture", "--project", TESTBED, "--scene", "res://smoke/smoke.tscn", "--out", tmp_path,
               "--display", "windows", "--modes", "normal").stdout
