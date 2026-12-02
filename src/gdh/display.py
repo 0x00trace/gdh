@@ -8,6 +8,10 @@ gpu   weston's headless backend, compositing on the GPU, with a rootful Xwayland
 xvfb  Xvfb, which has no DRI3: Vulkan copies each frame through the CPU, about
       100 ms a frame at 3840x2160, and the GPU idles in between.
 
+windows  no X display: Godot for Windows, run from WSL, on the real GPU (windows.py).
+      Only capture, live and movie run there; under WSL, "auto" picks it for them
+      when Godot for Windows is installed.
+
 "auto" (the default) is the GPU display when it starts, else Xvfb with a note.
 Each GPU display has a runtime directory of its own for weston's socket, under
 $XDG_RUNTIME_DIR/gdh/displays, so nothing of the user's session is touched.
@@ -28,7 +32,7 @@ from pathlib import Path
 
 from gdh.godot import GdhError, kill_groups
 
-CHOICES = ("auto", "gpu", "xvfb")
+CHOICES = ("auto", "gpu", "xvfb", "windows")
 SOCKET = "gdh-wayland"
 # Xwayland never makes its screen smaller than this (RandR's minimum).
 MIN_WIDTH, MIN_HEIGHT = 320, 200
@@ -65,6 +69,27 @@ class Display:
         stop_displays([self.record()])
         self.proc.wait()
 
+    def prepare(self, project, cmd, env, imports=True):
+        """The command, environment and folder to start Godot with on this display: as they are, on an X display."""
+        return cmd, env, None
+
+
+class WindowsDisplay(Display):
+    """No display of gdh's: Godot for Windows makes its own window, which never shows (windows.py)."""
+
+    def __init__(self):
+        super().__init__("windows", "windows", None, [])
+
+    def record(self):
+        return {"kind": self.kind, "name": self.name, "pid": None, "groups": []}
+
+    def stop(self):
+        pass
+
+    def prepare(self, project, cmd, env, imports=True):
+        from gdh import windows
+        return windows.prepare(project, cmd, env, imports)
+
 
 def stop_displays(records):
     """Stop displays by their records, and remove their runtime directories."""
@@ -74,6 +99,25 @@ def stop_displays(records):
             shutil.rmtree(record["runtime_dir"], ignore_errors=True)
 
 
+def resolve_choice(choice, project, live=False):
+    """The display a command that runs on Windows too (capture, live, movie) uses: "auto" is "windows" under WSL when
+    Godot for Windows can run the project, and "windows" must be able to. Other choices are as they are. live: for a
+    live session (windows.unavailable)."""
+    if choice not in ("auto", "windows"):
+        return choice
+    from gdh import windows
+    if choice == "auto" and not windows.under_wsl():
+        return choice
+    why = windows.unavailable(project, live)
+    if why is None:
+        return "windows"
+    if choice == "windows":
+        raise GdhError(f"--display windows can't run this: {why}.")
+    print(f"gdh: note: running in WSL, not with Godot for Windows: {why} (--display windows or GDH_DISPLAY=windows "
+          f"asks for it)", file=sys.stderr)
+    return choice
+
+
 def default_choice():
     choice = os.environ.get("GDH_DISPLAY", "auto") or "auto"
     if choice not in CHOICES:
@@ -81,14 +125,21 @@ def default_choice():
     return choice
 
 
-def open_display(choice, resolution, log=None):
-    """Start a display for one Godot run. choice is auto, gpu or xvfb.
+def open_display(choice, resolution, log=None, windows=False):
+    """Start a display for one Godot run. choice is auto, gpu, xvfb or windows.
 
     "gpu" fails if the GPU display can't start; "auto" falls back to Xvfb and
     says why on stderr, once per gdh command. log is where the display's own
     output goes (default: nowhere for Xvfb, its runtime directory for weston).
+    "windows" is for the commands that run there (windows=True), which pick it
+    with resolve_choice first.
     """
     global _unavailable
+    if choice == "windows":
+        if not windows:
+            raise GdhError("--display windows (GDH_DISPLAY=windows) works with capture, live start, scenario run and "
+                           "movie. Use --display gpu, xvfb or auto here.")
+        return WindowsDisplay()
     if choice == "xvfb":
         return start_xvfb(resolution, log)
     if _unavailable is None:

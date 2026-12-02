@@ -66,7 +66,7 @@ BUILDS AND THE EDITOR
 
 RULES
   Results go to stdout; engine errors, DEFECT lines and the game's prints go to stderr. Never 2>/dev/null.
-  --strict exits 1 when the game raised engine errors.
+  --strict exits 1 when the game raised engine errors. Under WSL, games run on Godot for Windows (display windows).
   Read every image you report: open it with your image reader, at about 1280 px wide or less.
   A DEFECT line means resources failed to load: report it. gdh builds C# and imports assets itself.
   Docs: README.md and docs/ in gdh's source; gdh <command> --help.

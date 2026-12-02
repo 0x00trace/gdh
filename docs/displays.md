@@ -1,12 +1,13 @@
 # Displays
 
-Every Godot run gets an X display of its own, so its window never reaches the user's desktop. Godot always uses its X11 driver and Vulkan. Only the X server behind the display changes:
+On Linux, every Godot run gets an X display of its own, so its window never reaches the user's desktop. Godot uses its X11 driver and Vulkan there. Only the X server behind the display changes. Under WSL, a game can run with Godot for Windows instead ([below](#godot-for-windows---display-windows)):
 
 | `--display` | X server | How a frame reaches it |
 |---|---|---|
 | `gpu` | Xwayland, rootful, running inside weston's headless backend | DRI3: Vulkan hands the finished frame over as a GPU buffer |
 | `xvfb` | Xvfb | No DRI3: Vulkan copies the frame through the CPU |
-| `auto` (default) | `gpu` if it starts, else `xvfb`, with a note on stderr | |
+| `windows` | None: Godot for Windows, run from WSL | Vulkan presents to a window that never shows |
+| `auto` (default) | `windows` under WSL with Godot for Windows, else `gpu` if it starts, else `xvfb`, with a note on stderr | |
 
 `GDH_DISPLAY` sets the default for scripts that run gdh. A `--binary` session ([live.md](live.md#programs-as-they-are---binary)) reads the screen from the X server and sends input through XTest, which both have: on the GPU display the screen is Xwayland's, which holds the frames Vulkan hands over (checked on both). `capture` prints the display it used, and puts it in `report.json`. `live start` and `live status` print each instance's display, as `display gpu :N`.
 
@@ -77,3 +78,47 @@ On rootful Xwayland, Godot runs exactly as it did on Xvfb, and every test passes
 - **gamescope 3.16 (headless backend)** crashed both ways it was tried with this driver. With its Vulkan layer it segfaulted as Godot made its surface. Without the layer (`DISABLE_GAMESCOPE_WSI=1`), Godot ran, and gamescope segfaulted as it shut down. Both crashes were in gamescope's shader thread (`gamescope-shdr`). Each one leaves a core dump, which a desktop's crash reporter may show the user, so gdh doesn't use it.
 - **KDE's `kwin_wayland --virtual`** wasn't used. Started as it is, it would share the user's session bus (where their own KWin owns `org.kde.KWin`) and their KDE config files. It's a whole desktop compositor, and weston already does the job.
 - **Xvfb with a faster refresh, or Xorg with a GPU driver and a virtual screen:** Xvfb has no DRI3 at all. A second Xorg would need the GPU's display hardware, which the user's own session holds.
+
+## Godot for Windows (`--display windows`)
+
+Under WSL, Vulkan on Linux draws wrong images on the GPU (Mesa's dzn: black materials, missing UI boxes) or renders on the CPU (lavapipe), which can't measure frame times or show what a player's GPU draws. With `--display windows`, gdh runs the game with Godot for Windows on the real GPU and drives it from WSL as on Linux: the same harness, the same commands, the same reports. `auto` picks it under WSL when Godot for Windows is installed, for the commands that run there: `capture`, `live start` (and `scenario run`, which runs on it) and `movie`. A C# project, which would need .NET on Windows, stays in WSL with a note.
+
+How it runs (`src/gdh/windows.py`):
+
+- **Godot for Windows** is `GDH_WINDOWS_GODOT`, else the newest `Godot_v*_win64.exe` winget installed; it must be the 64-bit build. gdh starts it through its own launcher, `gdh_windows_launch.exe` (`windows_guard/gdh_windows_launch.c`), a console program, so stopping its process in WSL stops Godot on Windows too: `live stop`, the watchdog and timeouts work as on Linux. The launcher keeps Godot in a Windows job, so whatever the game starts ends with it, and it waits for Godot alone, so a game that quits has ended (Godot's own console wrapper waits for everything the game started). With `live start --keep-children` it waits for those too.
+- **The project** is copied to `%LOCALAPPDATA%\gdh\projects\<name>-<hash>` (`GDH_WINDOWS_DIR` moves it), since Windows programs read files inside WSL slowly. Only what changed is copied, and what's gone is removed. `.git`, `.godot`, hidden folders and `captures/` at the top aren't copied. Links to folders are followed. Windows sees `Hero.png` and `hero.png` as one file, so a rename in case alone renames the copy's file too. The copy has its own import cache, imported by Godot for Windows by the same check as in WSL ([Importing](../README.md#importing)), and `gdh import` imports both; what an import writes beside a source (`.import`, `.uid`, a CSV's `.translation` files) stays in the copy. gdh's harness scripts and launcher are copied beside it, a folder for each version of them.
+- **Paths.** Godot's command line and the harness's arguments name Windows paths: the copies, and everything else (`--out`, the ready file) where it is in WSL, as `//wsl.localhost/<distro>/...`. The paths in the game's replies are WSL paths again. The variables the game needs cross through `WSLENV`.
+- **The bridge** listens on `127.0.0.1` on Windows, at a port Windows picks; WSL reaches it there with mirrored networking (`networkingMode=mirrored` in `.wslconfig`). Under WSL's default NAT networking it can't, so there a live session stays in WSL (`auto`, with a note) or stops with that reason (`--display windows`); `capture` and `movie` need no network.
+- **user://** is `%LOCALAPPDATA%\gdh\user-data` (through `APPDATA`), or what `GDH_USER_DATA` names; the import's editor settings and caches are in `%LOCALAPPDATA%\gdh\editor-home`.
+- **A movie**'s AVI is written to `%LOCALAPPDATA%\gdh\movies`, which WSL reads quickly, and encoded from there.
+
+### Keeping the game off the desktop
+
+Godot for Windows makes a real window on the user's desktop, and several things it does reach the user, whatever the project's settings: a game that captures or confines the mouse confines and moves the user's cursor (whether or not its window has focus), the window shows and can come to the front, an alert opens a message box that waits for a click, and the clipboard is the user's. A separate hidden desktop doesn't stop the cursor being confined (tested), and a separate window station is refused.
+
+So gdh puts a small GDExtension, **gdh_windows_guard** (`src/gdh/windows_guard/`), into the copy (`addons/gdh_windows_guard/`), never into the project. When Godot loads it, it points imports of Godot's executable at stand-ins:
+
+| What | Stand-in |
+|---|---|
+| `ShowWindow`, `WS_VISIBLE`, `SWP_SHOWWINDOW` | The window never shows |
+| `SetForegroundWindow`, `SetFocus`, `AttachThreadInput`, `FlashWindowEx`, `SWP_NOACTIVATE` | It never activates or flashes. Godot is told once that its window is active, so the game has the focus it has on Linux |
+| `ClipCursor`, `SetCapture`, `SetCursor` | Do nothing |
+| `SetCursorPos`, `GetCursorPos` | A pointer only the game sees, starting in the middle of the window, as on X |
+| `GetAsyncKeyState`, `GetKeyState`, `GetKeyboardState`, `SendInput` | Nothing pressed (the game's input comes from gdh), and nothing sent |
+| The clipboard | The game's own, in memory |
+| `GetDC(NULL)` with `BitBlt`, `GetPixel` | Reading the screen (`DisplayServer.screen_get_image`, `screen_get_pixel`) gives black, never the user's windows |
+| `MessageBoxW`, `TaskDialogIndirect`, `DialogBoxIndirectParamW`, `TrackPopupMenuEx`, native file dialogs (`CoCreateInstance` of the file open and save dialogs) | Written to `godot.log` as `GODOT ALERT (...)`, never shown |
+| `ShellExecuteW`, `Shell_NotifyIconW`, `MessageBeep` | Logged or ignored: nothing opens, no tray icon, no beep |
+| The window's largest size | Lifted, so `--resolution 3840x2160` is that size on smaller monitors |
+
+The copy's `override.cfg` also sets `display/window/size/no_focus`, so Windows never activates the window by itself. It fails closed: if Godot for Windows didn't register the guard in the copy, gdh doesn't start the game; if Godot's executable doesn't import one of the calls that show the window or move the cursor by name, the guard stops Godot at once (exit code 70); and gdh's harness runs nothing unless the guard has set `GDH_WINDOWS_GUARD=1` in Godot's environment (exit code 71). The guard and the launcher are C, built with MinGW-w64 by `windows_guard/build.sh`; both are committed, so running gdh needs no compiler.
+
+Tested on Windows 11 with WSL 3.0.5, Godot 4.7.2 and an RTX 5080, watching the desktop all through each run: the cursor was never confined or moved, the foreground window never changed, and no Godot window was ever visible, through captures, live sessions that moved and clicked the mouse, confined it and changed its shape, read the screen, opened a file dialog and a link, a movie, and `gdh test` running a scenario. A capture of the testbed's 3D scene took 3 s (12 s with the first import of a 448-file project).
+
+### What differs from Linux
+
+- The project runs from its copy: a game that opens files outside its project by WSL path won't find them, and files the game writes into `res://` land in the copy.
+- `DisplayServer.screen_get_size()` and the like report the user's monitors, not a screen the size of the window.
+- Processes the game starts on Windows aren't listed as `spawned` (gdh finds those through `/proc`), though they end with the game as on Linux.
+- Game controllers plugged into the machine reach the game, as on Linux.
+- Not on Windows yet: C# projects, `live start --user-data fresh` and `--user-data-from`, `--binary` sessions, `editor`, `bridge`, `test`'s GDScript tests (its scenarios run on Windows) and `export --smoke`. They run on an X display (`auto` keeps them there); `--display windows` with them is an error.

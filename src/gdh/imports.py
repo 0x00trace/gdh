@@ -8,6 +8,7 @@ import only when something changed; a check costs a stat of each asset, an impor
 import hashlib
 import os
 import re
+import shutil
 import subprocess
 import sys
 from pathlib import Path
@@ -180,11 +181,12 @@ def run_import(project, quiet=False):
     return code
 
 
-def ensure_imported(project):
+def ensure_imported(project, importer=None, where=""):
     """Import the project when its import cache is missing or stale; do nothing (but stat its files) when it isn't.
 
     Says on stderr why it imports. What an import leaves out of date (an asset Godot can't import, say) is remembered,
-    so later runs don't import again for it, but still do for anything else."""
+    so later runs don't import again for it, but still do for anything else. importer(project, quiet) imports (default:
+    run_import; windows.py's imports with Godot for Windows), and where says where in the note ("on Windows")."""
     project = Path(project)
     unfixable = project / UNFIXABLE
     try:
@@ -194,8 +196,8 @@ def ensure_imported(project):
     reason = next((r for r in stale_reasons(project) if r not in remembered), None)
     if reason is None:
         return
-    print(f"gdh: importing the project first: {reason}", file=sys.stderr)
-    run_import(project, quiet=True)
+    print(f"gdh: importing the project{where} first: {reason}", file=sys.stderr)
+    (importer or run_import)(project, quiet=True)
     after = list(stale_reasons(project))
     if after:
         shown = "; ".join(after[:3]) + (f"; and {len(after) - 3} more" if len(after) > 3 else "")
@@ -229,7 +231,20 @@ def describe_missing(paths):
 
 
 def cmd_import(args):
+    """Import the project. Under WSL with Godot for Windows, import gdh's copy of it on Windows too, which
+    --display windows runs from (windows.py): an import setting changed alone is caught by neither's check."""
     project = Path(args.project).resolve()
     if not args.no_build:
         build_csharp(project)
-    return run_import(project)
+    from gdh import windows
+    on_windows = windows.under_wsl() and windows.unavailable(project) is None
+    binary = godot_binary(project)
+    if on_windows and not shutil.which(binary) and not os.path.isfile(binary):
+        print(f"gdh: note: {binary} isn't installed in WSL, so only the copy on Windows is imported", file=sys.stderr)
+        code = 0
+    else:
+        code = run_import(project)
+    if on_windows:
+        print("gdh: importing the project's copy on Windows too (--display windows runs from it)", file=sys.stderr)
+        code = code or windows.import_copy(project)
+    return code

@@ -6,7 +6,7 @@ import sys
 from pathlib import Path
 
 from gdh import measure as m
-from gdh.display import open_display, parse_resolution
+from gdh.display import open_display, parse_resolution, resolve_choice
 from gdh.godot import HARNESS, GdhError, alert_shims, build_csharp, godot_cmd, godot_env, kill_groups, size_mismatch
 from gdh.images import crop_findings, save_tiles
 from gdh.imports import describe_missing, ensure_imported, missing_resources
@@ -26,11 +26,13 @@ def capture_one(project, scene, out_dir, args, shims, baseline=None):
     if getattr(args, "locale", None):
         user_args += ["--locale", args.locale]
     cmd = godot_cmd(project, args.resolution, ["--script", str(CAPTURE_SCRIPT)], args.game_args)
-    display = open_display(args.display, args.resolution, out_dir / "display.log")
+    display = open_display(args.display, args.resolution, out_dir / "display.log", windows=True)
     try:
+        cmd, env, cwd = display.prepare(project, cmd, godot_env(shims, display.name, user_args),
+                                        imports=not getattr(args, "no_import", False))
         with open(out_dir / "godot.log", "w") as log:
             proc = subprocess.Popen(cmd, stdout=log, stderr=subprocess.STDOUT, stdin=subprocess.DEVNULL,
-                                    env=godot_env(shims, display.name, user_args), start_new_session=True)
+                                    env=env, cwd=cwd, start_new_session=True)
             try:
                 code = proc.wait(timeout=args.timeout)
             except subprocess.TimeoutExpired:
@@ -74,7 +76,9 @@ def capture_one(project, scene, out_dir, args, shims, baseline=None):
         print(f"  {baseline_brief(report['baseline'])}")
     if mismatch:
         print(f"  gdh: {mismatch}", file=sys.stderr)
-    return code == 0 and not mismatch and baseline_ok
+    if not report:
+        print(f"  gdh: the game wrote no report (exit {code}): see {out_dir / 'godot.log'}", file=sys.stderr)
+    return code == 0 and bool(report) and not mismatch and baseline_ok
 
 
 def check_baseline(images, baseline, args, out_dir, report, write):
@@ -164,9 +168,10 @@ def cmd_capture(args):
         raise GdhError("--quality and --set go with --matrix.")
     if baseline_root and not args.update_baseline and not baseline_root.is_dir():
         raise GdhError(f"No baseline at {baseline_root}: capture with --update-baseline to write one.")
+    args.display = resolve_choice(args.display, project)
     if not args.no_build:
         build_csharp(project)
-    if not args.no_import:
+    if not args.no_import and args.display != "windows":  # (on Windows, the project's copy is imported there)
         ensure_imported(project)
     ok = True
     with alert_shims() as shims:
