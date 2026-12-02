@@ -23,6 +23,9 @@ var _done := false
 
 
 func _initialize() -> void:
+	if not Common.windows_guarded():
+		quit(71)
+		return
 	OS.add_logger(_errors)
 	_args = Common.harness_args()
 	_target = maxi(int(_args.get("frames", "1")), 1)

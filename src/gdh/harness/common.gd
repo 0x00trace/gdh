@@ -71,6 +71,16 @@ static func apply_locale(args: Dictionary) -> void:
 	TranslationServer.reload_pseudolocalization()
 
 
+## On Windows, whether gdh_windows_guard (gdh's windows.py) is keeping the game off the user's desktop. If it isn't,
+## says so on stderr: the harness then quits before running anything.
+static func windows_guarded() -> bool:
+	if OS.get_name() != "Windows" or OS.get_environment("GDH_WINDOWS_GUARD") == "1":
+		return true
+	printerr("gdh: gdh_windows_guard isn't loaded, so this game could reach the desktop: not running it. "
+			+ "Delete gdh's copy of the project to make it afresh.")
+	return false
+
+
 static func harness_args() -> Dictionary:
 	var parsed = JSON.parse_string(OS.get_environment("GDH_ARGS"))
 	var argv := PackedStringArray()

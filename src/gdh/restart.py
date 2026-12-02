@@ -385,6 +385,9 @@ def cmd_restart(args):
 def cmd_reload(args):
     """Put the GDScript files that changed into the running game, keeping its state (harness/reload.gd)."""
     session = live.load_session(args.session)
+    if any((g.get("display") or {}).get("kind") == "windows" for g in live.instances(session)):
+        from gdh import windows
+        windows.refresh(session["project"])  # (the game reads its scripts from its copy on Windows)
     reply = live.call(session, "reload", {"paths": args.paths}, instance=args.instance)
     result = live.report(reply, args.json)
     failed = False

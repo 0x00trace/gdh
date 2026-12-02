@@ -2,11 +2,13 @@
 
 Godot runs with Vulkan on a display of its own, so windows never reach the
 user's desktop: a virtual display the GPU presents to (weston and Xwayland),
-or Xvfb when that can't start (--display). Environment: GODOT (the binary;
-default godot-mono for a C# project and godot otherwise), GDH_GPU_INDEX
-(Vulkan device index; default lets Godot choose), GDH_DISPLAY (the default
-for --display: auto, gpu or xvfb). A C# project is built with `dotnet build`
-first.
+or Xvfb when that can't start (--display). Under WSL, capture, live, scenario
+and movie run the game with Godot for Windows instead (--display windows),
+its window hidden. Environment: GODOT (the binary; default godot-mono for a
+C# project and godot otherwise), GDH_GPU_INDEX (Vulkan device index; default
+lets Godot choose), GDH_DISPLAY (the default for --display: auto, gpu, xvfb
+or windows), GDH_WINDOWS_GODOT (Godot for Windows' .exe). A C#
+project is built with `dotnet build` first.
 
 Arguments after `--` go to the game (capture, live start and movie), where
 OS.get_cmdline_user_args() returns exactly them. `gdh editor` opens scenes in

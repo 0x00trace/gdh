@@ -4,7 +4,7 @@ Renders Godot scenes off-screen on the real GPU and saves screenshots, debug vie
 
 It also lets an agent change a project without fighting the Godot editor: a live link into the editor (`gdh bridge`) for UIDs, script checks and edits the user can undo, plus `gdh api` for the installed Godot's class reference, `gdh test` for a project's tests and `gdh export` for builds.
 
-Linux only for now.
+Linux only for now, and Windows through WSL: there, games run with Godot for Windows on the real GPU, driven from WSL ([Displays](#displays)).
 
 ## Requirements
 
@@ -14,6 +14,7 @@ Linux only for now.
 - weston and Xwayland, for the display the GPU presents to (Arch: `weston xorg-xwayland`, Debian/Ubuntu: `weston xwayland`). Tested with weston 15 and Xwayland 24.1. Older releases may not have what gdh uses (rootful Xwayland, weston's `--renderer=gl` on its headless backend), and then gdh falls back to Xvfb.
 - Xvfb, the fallback when that display can't start (Arch: `xorg-server-xvfb`, Debian/Ubuntu: `xvfb`)
 - [uv](https://docs.astral.sh/uv/) (it provides Python 3.11+, Pillow and NumPy)
+- Under WSL: Godot for Windows (`winget install --id GodotEngine.GodotEngine` on Windows), which runs the games of `capture`, `live`, `scenario` and `movie` ([Displays](#displays))
 - For a C# project: Godot's .NET build as `godot-mono`, and the .NET SDK (`dotnet`)
 
 ## C# projects
@@ -122,7 +123,7 @@ Options:
 | `--locale CODE` | the project's | Translate the game's text to this locale, or `pseudo`: every text 40% longer with accents, so the `text_overflow` probe finds what won't fit ([docs/probes.md](docs/probes.md#text-that-wont-fit---locale)) |
 | `--warmup` | `30` | Frames to render before capturing |
 | `--resolution` | `1280x720` | The game window's size, checked once the game has started ([Window size](#window-size)) |
-| `--display` | `auto` | `gpu`, `xvfb` or `auto` ([Displays](#displays)) |
+| `--display` | `auto` | `gpu`, `xvfb`, `windows` or `auto` ([Displays](#displays)) |
 | `--timeout` | `120` | Seconds allowed per scene |
 | `--tiles` | off | Also save `normal.png` as four 2× tiles in `crops/` |
 | `--baseline DIR` | off | Compare each view with the PNG of its name in DIR (a subdirectory per scene, as `--out`), report a changed view as a finding with a crop, and exit 1 when one changed past `--tolerance` ([docs/measure.md](docs/measure.md)) |
@@ -140,7 +141,9 @@ Environment variables:
 |---|---|
 | `GODOT` | Path to the Godot binary. Default: `godot-mono` for a C# project, `godot` otherwise. |
 | `GDH_GPU_INDEX` | Vulkan device index to render on. Default: Godot picks one. |
-| `GDH_DISPLAY` | The display when `--display` isn't given: `auto` (the default), `gpu` or `xvfb`. |
+| `GDH_DISPLAY` | The display when `--display` isn't given: `auto` (the default), `gpu`, `xvfb` or `windows`. |
+| `GDH_WINDOWS_GODOT` | Under WSL, Godot for Windows (`Godot_v..._win64.exe`, 64-bit) as a WSL path. Default: the newest that winget installed. |
+| `GDH_WINDOWS_DIR` | Under WSL, where gdh keeps its copies of projects on Windows, as a WSL path. Default: `%LOCALAPPDATA%\gdh`. |
 
 ## Drive a running game
 
@@ -384,7 +387,11 @@ Each Godot run gets an X display of its own, and Godot draws to it with its X11 
 - **`gpu`**: a virtual display the GPU presents to. It's weston's headless backend, compositing with OpenGL on the GPU, running a rootful Xwayland. Xwayland has DRI3, so Vulkan hands each finished frame over as a GPU buffer, and the game runs as fast as the GPU draws it.
 - **`xvfb`**: Xvfb, which has no DRI3. Vulkan copies every frame through the CPU, which takes about 100 ms a frame at 3840x2160 while the GPU idles.
 
-`--display auto`, the default, uses the GPU display, and falls back to Xvfb with a note when it can't start: weston or Xwayland isn't installed, or weston finds no GPU to composite on. `--display gpu` fails instead of falling back. `GDH_DISPLAY` sets the default for scripts. Screenshots are the same on both, pixel for pixel, since gdh reads them from the game's own viewport. [docs/displays.md](docs/displays.md) has how it works and what was measured.
+Under WSL there's a third:
+
+- **`windows`**: no X display. The game runs with Godot for Windows on the real GPU, and gdh drives and checks it from WSL as on Linux. Vulkan inside WSL either draws wrong images on the GPU or renders on the CPU, so this is what `auto` picks under WSL when Godot for Windows is installed, for `capture`, `live`, `scenario` and `movie` (the commands that run there). gdh copies the project to Windows (only what changed) and imports the copy there. The game's window never shows and the game can't reach your mouse, keyboard, clipboard or desktop ([docs/displays.md](docs/displays.md#godot-for-windows---display-windows)).
+
+`--display auto`, the default, uses the GPU display (`windows` under WSL), and falls back to Xvfb with a note when it can't start: weston or Xwayland isn't installed, or weston finds no GPU to composite on. `--display gpu` fails instead of falling back. `GDH_DISPLAY` sets the default for scripts. Screenshots are the same on both, pixel for pixel, since gdh reads them from the game's own viewport. [docs/displays.md](docs/displays.md) has how it works and what was measured.
 
 gdh starts Godot with `--disable-vsync`, since it paces the frames itself: held at 20 frames a second, `run` at the tick rate and `step` as fast as the GPU goes. A game that turns V-Sync on itself waits for the display's 60 Hz refresh on the GPU display, and `step` says so.
 
@@ -398,6 +405,8 @@ Vulkan overlays turned on for your whole session, MangoHud and vkBasalt, are tur
 
 For each run, gdh also writes stand-ins for `zenity`, `kdialog`, `Xdialog` and `xmessage` to a temporary directory and puts that directory first on `PATH`. When Godot pops up an alert, the stand-in writes the message to `godot.log` and no dialog opens.
 
+With Godot for Windows (`--display windows`), the game's window is on your desktop, so gdh keeps it from reaching you another way: a small library of its own (`gdh_windows_guard`, a GDExtension only gdh's copy of the project holds) keeps the window hidden and never active, gives the game a mouse, keyboard and clipboard of its own, and writes alerts and dialogs to `godot.log` instead of showing them. Its `user://` is in `%LOCALAPPDATA%\gdh\user-data`, as `GDH_USER_DATA` says.
+
 ## Layout
 
 | Path | Contents |
@@ -405,6 +414,7 @@ For each run, gdh also writes stand-ins for `zenity`, `kdialog`, `Xdialog` and `
 | `src/gdh/cli.py`, `guide.py` | The `gdh` command, and `gdh guide`'s cheat sheet |
 | `src/gdh/capture.py`, `live.py`, `editor.py`, `movie.py` | `gdh capture`, `gdh live`, `gdh editor` and `gdh movie` |
 | `src/gdh/display.py` | The displays: the GPU display (weston and Xwayland) and Xvfb |
+| `src/gdh/windows.py`, `windows_guard/` | Under WSL, games run with Godot for Windows (`--display windows`), and the library that keeps them off the desktop |
 | `src/gdh/imports.py` | `gdh import`, and the import cache's check before a run |
 | `src/gdh/override.py` | The `override.cfg` written into a project for one run |
 | `src/gdh/client.py`, `scenario.py` | The Python client (`gdh.client.Session`) and `gdh scenario` |

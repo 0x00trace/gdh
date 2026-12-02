@@ -31,7 +31,7 @@ from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
 from gdh import companions, netem, restart, spawned, timeline
-from gdh.display import CHOICES, open_display, parse_resolution, stop_displays
+from gdh.display import CHOICES, open_display, parse_resolution, resolve_choice, stop_displays
 from gdh.godot import (HARNESS, GdhError, build_csharp, godot_cmd, godot_env, kill_groups, pid_alive, project_ticks,
                        size_mismatch, write_alert_shims)
 from gdh.images import crop_findings, save_tiles
@@ -150,6 +150,11 @@ def load_session(name, ended_ok=False):
 
 
 def request(instance, cmd, args=None, timeout=300):
+    shown = instance.get("display") or {}
+    on_windows = shown.get("kind") == "windows"
+    if on_windows and isinstance((args or {}).get("out"), str) and args["out"].startswith("/"):
+        from gdh.windows import to_windows
+        args = {**args, "out": to_windows(args["out"])}  # (a file the game writes: shot --out)
     try:
         sock = socket.create_connection(("127.0.0.1", instance["port"]), timeout=10)
     except OSError as e:
@@ -164,7 +169,11 @@ def request(instance, cmd, args=None, timeout=300):
             if not chunk:
                 raise LiveError("The game closed the connection.")
             data += chunk
-    return json.loads(data.split(b"\n", 1)[0])
+    reply = json.loads(data.split(b"\n", 1)[0])
+    if on_windows:
+        from gdh.windows import to_wsl_strings
+        reply = to_wsl_strings(reply, drives=shown.get("drives", ()))  # (the files it names, as WSL names them)
+    return reply
 
 
 def pick(session, instance):
@@ -280,6 +289,8 @@ def each(reply, result):
 
 def describe_display(instance):
     display = instance.get("display")
+    if display and display["kind"] == "windows":
+        return "display windows"
     return f"display {display['kind']} {display['name']}" if display else "display xvfb"
 
 
@@ -336,7 +347,7 @@ def start_instance(project, args, index, count, out, shims, ports, ticks):
     out.mkdir(parents=True, exist_ok=True)
     log_path = out / "godot.log"
     own_user_data = restart.user_data_env(args, project, out)  # before the display, which a failure would leave
-    display = open_display(args.display, args.resolution, out / "display.log")
+    display = open_display(args.display, args.resolution, out / "display.log", windows=True)
     user_args += ["--display", display.kind]
     # The token goes in the environment, which only this user can read. The
     # command line is visible to everyone in the process list.
@@ -344,10 +355,13 @@ def start_instance(project, args, index, count, out, shims, ports, ticks):
     env["GDH_TOKEN"] = token
     env[spawned.VAR] = mark  # everything the game spawns inherits it (spawned.py)
     env.update(own_user_data)
+    if args.keep_children:
+        env["GDH_KEEP_CHILDREN"] = "1"  # (on Windows, gdh's launcher waits for what the game started: windows.py)
     try:
+        cmd, env, cwd = display.prepare(project, cmd, env, imports=not args.no_import)
         with open(log_path, "w") as log:
             proc = subprocess.Popen(cmd, stdout=log, stderr=subprocess.STDOUT, stdin=subprocess.DEVNULL,
-                                    env=env, start_new_session=True)
+                                    env=env, cwd=cwd, start_new_session=True)
     except BaseException:
         display.stop()
         raise
@@ -355,6 +369,9 @@ def start_instance(project, args, index, count, out, shims, ports, ticks):
     # process groups of Godot and its display, which stop kills.
     record = {"pid": proc.pid, "port": 0, "token": token, "out": str(out), "log": str(log_path),
               "groups": [proc.pid, *display.groups], "display": display.record(), "mark": mark}
+    if display.kind == "windows":
+        from gdh import windows
+        record["display"]["drives"] = [windows.to_windows(windows.root())]  # (paths in replies: request)
     return record, proc, ready
 
 
@@ -367,6 +384,9 @@ def wait_ready(record, proc, ready, deadline, label, resolution):
             raise LiveError(f"The game{label} wasn't ready in time. Last lines of {record['log']}:\n{log_tail(record['log'])}")
         time.sleep(0.2)
     info = json.loads(ready.read_text())
+    if (record.get("display") or {}).get("kind") == "windows":
+        from gdh.windows import to_wsl_strings
+        info = to_wsl_strings(info, drives=record["display"].get("drives", ()))
     ready.unlink()
     problems(info, label.strip() + " " if label else "")
     count_errors(info)
@@ -429,10 +449,19 @@ def cmd_start(args):
                         "the network proxy.")
     project = Path(args.project).resolve()
     parse_resolution(args.resolution)
+    if restart.own_user_data(args):
+        if args.display == "windows":
+            raise LiveError("--user-data fresh and --user-data-from don't run with Godot for Windows (--display "
+                            "windows) yet: start with --display gpu or xvfb for them.")
+    else:
+        args.display = resolve_choice(args.display, project, live=True)
     restart.prepare_start(args, name)
     if not args.no_build:
         build_csharp(project, force=getattr(args, "rebuild", False))
-    if not args.no_import:
+    if args.display == "windows":
+        from gdh import windows
+        windows.prepare_copy(project, imports=not args.no_import)  # (before the start's deadline, as an import here)
+    elif not args.no_import:
         ensure_imported(project)
     out = Path(args.out or Path.cwd() / "captures" / "live" / name).resolve()
     out.mkdir(parents=True, exist_ok=True)
@@ -1681,8 +1710,10 @@ def strictly(func):
 def add_display_option(parser):
     parser.add_argument("--display", choices=CHOICES, default=None,
                         help="gpu: a virtual display the GPU presents to (weston and Xwayland); xvfb: Xvfb, which "
-                             "copies every frame through the CPU; auto: gpu if it starts, else xvfb with a note "
-                             "(default: $GDH_DISPLAY, else auto)")
+                             "copies every frame through the CPU; windows: under WSL, Godot for Windows on the real "
+                             "GPU, its window hidden (capture, live start, movie); auto: windows under WSL when Godot "
+                             "for Windows is installed, else gpu if it starts, else xvfb with a note (default: "
+                             "$GDH_DISPLAY, else auto)")
 
 
 def add_input_options(p):

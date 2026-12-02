@@ -1,0 +1,9 @@
+[configuration]
+
+entry_symbol = "gdh_windows_guard_init"
+compatibility_minimum = "4.1"
+reloadable = false
+
+[libraries]
+
+windows.x86_64 = "res://addons/gdh_windows_guard/gdh_windows_guard.dll"

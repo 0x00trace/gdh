@@ -178,7 +178,15 @@ def readback_notes(project, failures):
 def with_scenarios(result, files, args, out, junit):
     """The framework's result with the scenario files' checks added: each check a test, each scenario a suite,
     appended to junit.xml too (scenario.py). A scenario runs on gdh test's --display, or, headless, on the default."""
-    doc = scenario.run_files(files, out / "scenarios", display=None if args.display == "none" else args.display,
+    display = None if args.display == "none" else args.display
+    if not args.no_import and display in (None, "auto", "windows"):
+        from gdh import windows
+        project = Path(args.project).resolve()
+        if windows.under_wsl() and windows.unavailable(project, live=True) is None:
+            # Scenarios on Godot for Windows run from the project's copy there, which the import check in WSL
+            # doesn't cover.
+            windows.prepare_copy(project)
+    doc = scenario.run_files(files, out / "scenarios", display=display,
                              start_extra={"no_build": True, "no_import": True}, quiet=args.json)
     root = ET.parse(junit).getroot() if junit.exists() else ET.Element("testsuites")
     if root.tag != "testsuites":

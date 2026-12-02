@@ -1136,8 +1136,9 @@ func _warp_pointer(events: Array) -> void:
 	DisplayServer.warp_mouse(Vector2i(to.round()))
 	# A round trip: once it answers, X has moved the pointer and sent its motion event.
 	_pointer_seen = DisplayServer.mouse_get_position()
-	if _pointer_seen == before or not window.has_point(_pointer_seen):
-		return  # (a pointer that didn't move, or left the window, sends the game nothing)
+	if _pointer_seen == before or not window.has_point(_pointer_seen) or display == "windows":
+		return  # (a pointer that didn't move, or left the window, sends the game nothing; nor does the one on Windows,
+		# gdh_windows_guard's, which only the game sees)
 	_echoes = 0
 	_taking_echo = true
 	var deadline := Time.get_ticks_msec() + 100

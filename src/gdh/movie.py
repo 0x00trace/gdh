@@ -16,7 +16,7 @@ import time
 from pathlib import Path
 
 from gdh.covered import covered_findings
-from gdh.display import open_display, parse_resolution
+from gdh.display import open_display, parse_resolution, resolve_choice
 from gdh.godot import HARNESS, GdhError, alert_shims, build_csharp, godot_cmd, godot_env, kill_groups, size_mismatch
 from gdh.images import contact_sheet, crop_findings, pick_evenly
 from gdh.imports import describe_missing, ensure_imported, missing_resources
@@ -126,9 +126,10 @@ def cmd_movie(args):
     for old in ("movie.mp4", "movie.avi", "sheet.png", "audio.png", "report.json"):
         (out / old).unlink(missing_ok=True)
     shutil.rmtree(out / "crops", ignore_errors=True)
+    args.display = resolve_choice(args.display, project)
     if not args.no_build:
         build_csharp(project)
-    if not args.no_import:
+    if not args.no_import and args.display != "windows":  # (on Windows, the project's copy is imported there)
         ensure_imported(project)
     timeout = args.timeout or 120 + frames
     settings = {"display/window/size/window_width_override": width,
@@ -136,7 +137,13 @@ def cmd_movie(args):
                 QUALITY_KEY: args.quality}
     # The AVI is large (MJPEG at quality 1.0: about 1 MB a frame at 1920x1080), so it goes beside the output, on its
     # disk, not into a RAM-backed /tmp. .gdignore keeps Godot out of it should the output be inside the project.
-    work = Path(tempfile.mkdtemp(prefix=".gdh-movie-", dir=out))
+    # Godot for Windows writes into WSL slowly, so there it goes in gdh's folder on Windows, which WSL reads quickly.
+    work_dir = out
+    if args.display == "windows":
+        from gdh import windows
+        work_dir = windows.root() / "movies"
+        work_dir.mkdir(parents=True, exist_ok=True)
+    work = Path(tempfile.mkdtemp(prefix=".gdh-movie-", dir=work_dir))
     (work / ".gdignore").touch()
     avi = work / "movie.avi"
     started, result_file = work / "started.json", work / "result.json"
@@ -149,11 +156,13 @@ def cmd_movie(args):
         t0 = time.monotonic()
         code = None
         with project_override(project, settings) as override, alert_shims() as shims:
-            display = open_display(args.display, args.resolution, out / "display.log")
+            display = open_display(args.display, args.resolution, out / "display.log", windows=True)
             try:
+                cmd, env, cwd = display.prepare(project, cmd, godot_env(shims, display.name, user_args),
+                                                imports=not args.no_import)
                 with open(out / "godot.log", "w") as log:
                     proc = subprocess.Popen(cmd, stdout=log, stderr=subprocess.STDOUT, stdin=subprocess.DEVNULL,
-                                            env=godot_env(shims, display.name, user_args), start_new_session=True)
+                                            env=env, cwd=cwd, start_new_session=True)
                     deadline = time.monotonic() + timeout
                     applied = wait_started(proc, started, override, deadline).get("settings", {})
                     try:

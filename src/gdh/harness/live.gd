@@ -4,7 +4,7 @@ extends SceneTree
 ##
 ## Options after "--": --scene res://x.tscn (default: the project's main scene),
 ## --ready-file <path>, --out <dir>, --idle-timeout <seconds>, --ticks <physics
-## ticks per second>, --display <gpu or xvfb>, --resolution <WxH asked for>, --seed <the global RNG's seed>. The request token comes from the GDH_TOKEN environment
+## ticks per second>, --display <gpu, xvfb or windows>, --resolution <WxH asked for>, --seed <the global RNG's seed>. The request token comes from the GDH_TOKEN environment
 ## variable, which other users can't read.
 
 const Bridge := preload("bridge.gd")
@@ -15,6 +15,9 @@ const Audio := preload("audio.gd")
 
 
 func _initialize() -> void:
+	if not Common.windows_guarded():
+		quit(71)
+		return
 	var errors := ErrorCollector.new()
 	OS.add_logger(errors)
 	var args := Common.harness_args()
