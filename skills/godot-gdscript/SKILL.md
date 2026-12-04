@@ -78,7 +78,11 @@ timer.timeout.connect(_on_timeout, CONNECT_ONE_SHOT)
 - Connect to the signal object: `node.signal_name.connect(callable)`. Emit with `signal_name.emit(args)`.
 - Don't use Godot 3's `connect("signal", self, "method")` or `emit_signal("name")` in new code.
 - `callable.bind(x)` adds arguments to a connection.
-- Disconnect a connection to a node that may be freed first, or use `CONNECT_ONE_SHOT`.
+- Godot removes a connection when the object it calls is freed, so a method on a node that may go first needs no
+  cleanup. A lambda is different. One that uses `self` (a member, a method) is removed with the object that made it;
+  one that uses only locals stays connected after that object is freed, and runs on every emit. And if a lambda uses
+  a node that was freed since, the next emit is an error ("Lambda capture at index 0 was freed"). Connect a method on
+  the node the callback belongs to instead, or disconnect the lambda when that node leaves the tree.
 
 ## await
 
@@ -86,7 +90,7 @@ timer.timeout.connect(_on_timeout, CONNECT_ONE_SHOT)
 await get_tree().create_timer(0.5, false).timeout   # false: stops while the tree is paused, as gdh holds it
 await get_tree().process_frame
 await animation_player.animation_finished
-var result = await load_level()   # a function that awaits is a coroutine; await its call
+var level: Node = await load_level()   # a function that awaits is a coroutine; await its call
 ```
 
 `yield` is gone. A function that uses `await` must itself be awaited by callers that need its result.
@@ -131,7 +135,9 @@ extends Resource
 ```
 
 Save these as `.tres` files and `@export var item: Item` them into scenes. A resource loaded twice is the same
-object: call `duplicate()` before changing one per instance.
+object, so copy it before changing it for one instance. `duplicate()` copies only the top level: its arrays,
+dictionaries and sub-resources stay shared with the original, so changing an array in the copy changes it in every
+copy. `duplicate_deep()` copies those too, keeping resources loaded from their own files (textures, say) shared.
 
 ## Tool scripts
 
@@ -191,7 +197,7 @@ keep as a scenario (the `gdh` skill).
 | `Tween` node, `interpolate_property` | `create_tween().tween_property(...)` |
 | `File.new()`, `Directory.new()` | `FileAccess.open(...)`, `DirAccess.open(...)` |
 | `deg2rad`, `rad2deg`, `stepify` | `deg_to_rad`, `rad_to_deg`, `snapped` |
-| `Spatial`, `Position2D`, `Sprite` (3D) | `Node3D`, `Marker2D`, `Sprite3D` |
+| `Spatial`, `Position2D`, `Position3D`, `Sprite` | `Node3D`, `Marker2D`, `Marker3D`, `Sprite2D` |
 | `rand_range` | `randf_range`, `randi_range` |
 | `PoolStringArray` | `PackedStringArray` |
 | `array.empty()` | `array.is_empty()` |

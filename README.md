@@ -99,7 +99,7 @@ Arguments after `--` go to the game, and `OS.get_cmdline_user_args()` returns ex
 gdh capture --project path/to/game --scene res://main.tscn --out captures/main -- --level 3
 ```
 
-Nothing is installed into the project. For each scene, the output directory gets these files:
+Nothing is installed into the project. Keep the output out of Godot's way: a `captures/` folder inside the project needs a `.gdignore` (`touch captures/.gdignore`), or Godot imports the screenshots as the game's textures and ships them in its builds. gdh adds one to a folder it makes for its output, but leaves a folder that was there before alone (`gdh export` warns about a `captures/` without one). Add `captures/` to the project's `.gitignore` too. For each scene, the output directory gets these files:
 
 | File | Contents |
 |---|---|
@@ -163,7 +163,7 @@ gdh live step --until "scene.name == 'Hangar'" --max 1200   # run until it holds
 gdh live step 120 --trace "get_node('Ship').position.y"       # a value, frame by frame
 gdh live find Play                                             # what shows "Play", and where
 gdh live step 2 --click-text Play                              # click it, no coordinates
-gdh live shot --node UI/Inventory --zoom 2 --out inv.png       # that part of the frame, zoomed
+gdh live shot --node UI/Inventory --zoom 2 --out captures/inv.png   # that part of the frame, zoomed
 gdh live shot --annotate all --filter class:Enemy               # each node boxed and named, shapes, nav, velocities
 gdh live pick 640,360                                           # what's drawn at that pixel, topmost first
 gdh live batch --session s < commands.txt                      # many commands, one process
