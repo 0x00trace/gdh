@@ -22,6 +22,7 @@ ui/            main_menu.tscn, hud.tscn, theme.tres
 autoload/      game.gd, audio.gd
 data/          items/*.tres, ...
 test/          test_*.gd
+captures/      gdh's screenshots and recordings, with a .gdignore so Godot keeps out (add it to .gitignore)
 ```
 
 Use `snake_case` for files and folders and `PascalCase` for node names and `class_name`s. A folder holding a
@@ -87,7 +88,7 @@ Add one through the editor:
 extends RefCounted
 
 func run(editor):
-	ProjectSettings.set_setting("autoload/Game", "*res://autoload/game.gd")  # "*" makes it a singleton
+	ProjectSettings.set_setting("autoload/Game", "*res://autoload/game.gd")  # "*": scripts reach it as Game
 	return ProjectSettings.save()
 ```
 
@@ -150,6 +151,9 @@ Write under `user://`, never `res://` (read-only in an exported game):
 ```gdscript
 func save_game(data: Dictionary) -> void:
 	var file := FileAccess.open("user://save.json", FileAccess.WRITE)
+	if file == null:
+		push_error("Can't save: %s" % error_string(FileAccess.get_open_error()))
+		return
 	file.store_string(JSON.stringify(data))
 
 func load_game() -> Dictionary:
@@ -159,6 +163,12 @@ func load_game() -> Dictionary:
 	return parsed if parsed is Dictionary else {}
 ```
 
+JSON holds only strings, numbers, booleans, arrays and dictionaries. Every number comes back a float (`int()` it;
+an integer past 2^53, such as a 64-bit ID, loses digits, so save it as a string), and a `Vector2` or `Color` is
+written as a string it can't read back: save those as numbers (`[pos.x, pos.y]`), or write the save with
+`file.store_var(data)` and read it with `get_var()`, which keep Godot's types. Neither keeps objects: `get_var()`
+gives an `EncodedObjectAsID` for a resource or node, so save their data instead.
+
 For game data with typed fields, save a custom `Resource` with `ResourceSaver.save(res, "user://save.tres")`, but
 only load `.tres` files your game wrote: a resource file can carry scripts. Games run under gdh keep `user://` in
 gdh's own directory, so tests never touch the user's saves.
@@ -167,5 +177,7 @@ gdh's own directory, so tests never touch the user's saves.
 
 Set the main scene with `ProjectSettings.set_setting("application/run/main_scene", "res://main.tscn")`. Window size
 lives in `display/window/size/viewport_width` and `viewport_height`; pixel-art games usually also want
-`display/window/stretch/mode` = `"viewport"` and `rendering/textures/canvas_textures/default_texture_filter` = `0`
-(nearest).
+`display/window/stretch/mode` = `"viewport"`, `display/window/stretch/scale_mode` = `"integer"` (every pixel the same
+size on any screen) and `rendering/textures/canvas_textures/default_texture_filter` = `0` (nearest). With integer
+scaling, a window smaller than the viewport size cuts the picture off, so set the window's `min_size` to the
+viewport size (`get_window().min_size = Vector2i(320, 180)`).

@@ -12,15 +12,17 @@ build, so OS.has_feature("editor") is true there as it isn't in an export.
 """
 import os
 import re
+import shlex
 import shutil
 import subprocess
+import sys
 from pathlib import Path
 
 from gdh import blackbox, wine
 from gdh.api import godot_version
 from gdh.editor_bridge import parse_engine_errors
 from gdh.godot import GdhError, alert_shims, build_csharp, csharp_project, godot_binary, godot_env
-from gdh.imports import ensure_imported
+from gdh.imports import ensure_imported, ignore_made, missing_dirs
 
 # The export platforms --smoke runs: Linux as it is, Windows under Wine.
 LINUX = ("Linux", "Linux/X11")
@@ -68,7 +70,9 @@ def cmd_export(args):
     if args.list or not args.preset:
         if not presets:
             raise GdhError("The project has no export presets (export_presets.cfg). Add one in the editor's Project > "
-                           "Export dialog: it needs choices only a person can make (platform, icon, signing).")
+                           "Export dialog, or with the editor closed write a minimal one: a [preset.0] section with "
+                           "name, platform, runnable, export_filter, include_filter, exclude_filter and export_path, "
+                           "and a [preset.0.options] section with one option; Godot defaults the rest.")
         for p in presets:
             print(f"{p['name']}   [{p['platform']}]   {p['export_path'] or '(no export path)'}")
         return 0
@@ -99,8 +103,18 @@ def cmd_export(args):
                            f"matching .tpz from godotengine.org. --pack exports only the game's data, without them.")
     if not args.no_build:
         build_csharp(project)
+    captures = project / "captures"
+    try:
+        unmarked = captures.is_dir() and not (captures / ".gdignore").exists()
+    except OSError:
+        unmarked = False
+    if unmarked:
+        print(f"gdh: note: {captures} has no .gdignore, so the build takes in what Godot imports from it. If it holds "
+              f"only gdh's output, add one: touch {shlex.quote(str(captures / '.gdignore'))}", file=sys.stderr)
     ensure_imported(project)
+    made = missing_dirs(out_path.parent)
     out_path.parent.mkdir(parents=True, exist_ok=True)
+    ignore_made(made)  # a build folder gdh makes in the project: Godot would import what a build leaves there
     flag = "--export-pack" if args.pack else ("--export-debug" if args.debug else "--export-release")
     cmd = [binary, "--headless", "--path", str(project), flag, args.preset, str(out_path)]
     before = out_path.stat().st_mtime_ns if out_path.exists() else None
@@ -116,7 +130,8 @@ def cmd_export(args):
         detail = "\n".join(f"  {e['type']}: {e['message']} at {e['where']}" for e in errors[:15])
         tail = "\n".join(log.splitlines()[-15:])
         raise GdhError(f"The export failed (exit {proc.returncode}). " + (detail or tail))
-    files = sorted(p for p in out_path.parent.iterdir() if p.is_file() and p.stat().st_mtime_ns > (before or 0))
+    files = sorted(p for p in out_path.parent.iterdir()
+                   if p.is_file() and p.name != ".gdignore" and p.stat().st_mtime_ns > (before or 0))
     print(f"gdh export: {args.preset} ({'pack' if args.pack else 'debug' if args.debug else 'release'}) -> {out_path}")
     for f in files:
         print(f"  {f.name}  {f.stat().st_size / 1e6:.1f} MB")

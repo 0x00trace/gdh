@@ -28,7 +28,7 @@ gdh live step 120 --hold ui_right --trace "get_node('Player').position.x" --ever
 gdh live eval "[get_node('Player').position, GameState.score]" --session <name>   # several values at once
 gdh live find Play --session <name>                    # visible nodes showing "Play", with their screen boxes
 gdh live step 2 --click-text Play --session <name>     # or --click-node UI/Menu/Play: no coordinates
-gdh live shot --node UI/Inventory --zoom 2 --out inv.png --session <name>   # that part of the frame, ready to read
+gdh live shot --node UI/Inventory --zoom 2 --out captures/inv.png --session <name>   # that part of the frame, ready to read
 gdh live batch --session <name> < steps.txt            # CLI lines, one process; --stop-on-error
 gdh live reload --session <name>                       # after a GDScript edit: new code, same game state
 gdh live restart --replay --session <name>             # after any other change: rebuilt, replayed to the same frame
@@ -37,6 +37,7 @@ gdh live stop --session <name>
 ```
 
 - **Read stderr.** Engine errors (with a script's backtrace), `DEFECT:` lines, notes and what the game printed (`game: ...`) go to stderr, results to stdout. Never add `2>/dev/null`. `--strict` (or `GDH_STRICT=1`) exits 1 when the game raised engine errors.
+- **Save output under the project's `captures/`, with a `.gdignore` in it**, or outside the project. Without the `.gdignore`, Godot imports each PNG gdh saves as one of the game's textures and ships it in the game's builds. Before the first command, `mkdir -p captures && touch captures/.gdignore` (if the project has a `captures/` of its own, pick another name). gdh adds a `.gdignore` to a folder it makes for its output, but never to one that was there before, and `gdh export` warns about a `captures/` without one. Suggest adding `captures/` to the project's `.gitignore`.
 - **One session per task**, with a name of your own (another agent may be using `default`), and always `gdh live stop` it: a running game keeps the GPU busy. `gdh live list` shows every session, left-over ones included.
 - **View every image you report or publish.** Saying a capture shows something you haven't opened is a guess.
 - **Keep what you verified.** A saved scenario replays frame-exactly with `gdh scenario run` (and under `gdh test` in `res://test`): add `expect` checks to it. From Python, `from gdh.client import Session` drives a game over one pipe. See `${CLAUDE_PLUGIN_ROOT}/docs/scenarios.md`.
@@ -127,12 +128,12 @@ It writes `movie.mp4` (H.264 and AAC, every frame at a fixed rate with the audio
 Numbers settle what eyes can't. Every measure reads PNGs (files or directories, in name order); `${CLAUDE_PLUGIN_ROOT}/docs/measure.md` defines each.
 
 ```sh
-gdh live record 90 --out <dir>/frames --session <name> [--hold ui_left]   # step 90 frames, save each
-gdh measure flicker <dir>/frames          # still camera: anything over 0 changes on its own
-gdh measure shimmer <dir>/frames          # moving camera: the second difference over time
+gdh live record 90 --out <dir>/captures/frames --session <name> [--hold ui_left]   # step 90 frames, save each
+gdh measure flicker <dir>/captures/frames  # still camera: anything over 0 changes on its own
+gdh measure shimmer <dir>/captures/frames  # moving camera: the second difference over time
 gdh measure line shot.png --from X,Y --to X,Y   # a thin line's width at half maximum, its peak
 gdh measure spots shot.png --radius 6     # each isolated point's width, sigma and peak
-gdh measure black <dir>/frames --fail     # pure black cut into something lit: a NaN
+gdh measure black <dir>/captures/frames --fail   # pure black cut into something lit: a NaN
 gdh measure crush shot.png --mask hull.png      # pixels at the tone mapper's floor in a region
 gdh live measure shimmer --frames 60 --session <name>  # record and measure in one go
 gdh live bench 600 --budget-p99 8.3 --session <name>   # time 600 frames; exit 1 over budget
@@ -148,11 +149,11 @@ gdh live bench 600 --budget-p99 8.3 --session <name>   # time 600 frames; exit 1
 You see one still frame at a time, so a movement read off a few shots is a guess. Turn it into one image, and numbers:
 
 ```sh
-gdh live step 90 --hold ui_accept --trace "get_node('Player').position" --trace-chart jump.png --trace-rates --session <name>
+gdh live step 90 --hold ui_accept --trace "get_node('Player').position" --trace-chart captures/jump.png --trace-rates --session <name>
 gdh live onion 40 --node Player --hold ui_right --session <name>        # the frames over each other, oldest faintest
 gdh live step 60 --hold ui_right --trail Player --every 5 --session <name>   # its path; px between dots printed
 gdh live filmstrip 24 --node Player/Sprite --press attack --session <name>  # the same box from each frame
-gdh measure changes <dir>/frames --out changes.png --still              # where a run changed, and how often
+gdh measure changes <dir>/captures/frames --out <dir>/captures/changes.png --still   # where a run changed, how often
 ```
 
 - **Spacing is timing.** In an onion skin or a trail, frames at even intervals sit evenly apart for constant speed, bunch where it slows (easing out, a landing) and spread where it speeds up. A trail prints the pixels between its dots, and `--trace-rates` charts velocity and acceleration: report those numbers, not an impression.

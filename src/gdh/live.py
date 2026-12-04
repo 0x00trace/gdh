@@ -35,7 +35,7 @@ from gdh.display import CHOICES, open_display, parse_resolution, resolve_choice,
 from gdh.godot import (HARNESS, GdhError, build_csharp, godot_cmd, godot_env, kill_groups, pid_alive, project_ticks,
                        size_mismatch, write_alert_shims)
 from gdh.images import crop_findings, save_tiles
-from gdh.imports import describe_missing, ensure_imported, missing_resources
+from gdh.imports import describe_missing, ensure_imported, ignore_made, missing_dirs, missing_resources, option_paths
 
 LIVE_SCRIPT = HARNESS / "live.gd"
 SESSION_DIR = Path(os.environ.get("XDG_RUNTIME_DIR") or Path.home() / ".cache") / "gdh"
@@ -1554,6 +1554,7 @@ def parse_command_line(line, session):
 
 def run_command(args):
     """Run parsed command arguments (parse_command_line) as the CLI would. Returns (exit code, error or None)."""
+    made = missing_dirs(*option_paths(args))  # a folder it makes for its output in a project gets a .gdignore
     try:
         return args.func(args) or 0, None
     except (GdhError, OSError, ValueError) as e:
@@ -1562,6 +1563,8 @@ def run_command(args):
         if isinstance(e.code, str):
             return 1, e.code.removeprefix("gdh: ")
         return e.code or 0, None
+    finally:
+        ignore_made(made)
 
 
 def json_documents(text):

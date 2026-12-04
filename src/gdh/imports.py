@@ -49,6 +49,50 @@ def project_files(project):
             yield Path(root) / name
 
 
+# The options that name where a command saves what it makes.
+OUTPUT_OPTIONS = ("out", "save", "chart", "trace_chart", "trace_out", "trail_out", "smoke_out", "baseline")
+
+
+def option_paths(args):
+    """The paths a command's options say it saves to."""
+    return [value for name in OUTPUT_OPTIONS if isinstance(value := getattr(args, name, None), str)]
+
+
+def missing_dirs(*paths):
+    """For each path inside a Godot project, the path and the folders on the way to it, itself included, that don't
+    exist yet: the folders a command may make for its output there. Paths are taken as written, not through symlinks,
+    as Godot scans them."""
+    found = []
+    for path in paths:
+        try:
+            path = Path(os.path.abspath(path))
+            made = set()
+            for folder in (path, *path.parents):
+                if folder.exists():
+                    break
+                made.add(folder)
+            if made and any((parent / "project.godot").is_file() for parent in path.parents):
+                found.append((path, made))
+        except (OSError, RuntimeError, ValueError):  # ValueError: a path with a NUL in it
+            continue
+    return found
+
+
+def ignore_made(found):
+    """Put a .gdignore in the folder that holds each output (missing_dirs, from before the command: the path itself when
+    it's a folder now, else the folder it's in) when the command made it. A folder gdh made for its output holds only
+    gdh's output, and without a .gdignore Godot imports each PNG in it as one of the game's textures, and an export with
+    all_resources ships them in the game. A folder that was there before, the game's or an older gdh's, and the folders
+    above the output, which the game may share, are never touched."""
+    for path, made in found:
+        try:
+            folder = path if path.is_dir() else path.parent
+            if folder in made and folder.is_dir():
+                (folder / ".gdignore").touch()
+        except OSError:
+            pass
+
+
 def res_path(project, res):
     return Path(project) / res.removeprefix("res://")
 

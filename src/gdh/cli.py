@@ -20,12 +20,13 @@ import argparse
 import re
 import sys
 from importlib.metadata import version
+from pathlib import Path
 
 from gdh import api, editor, editor_bridge, events, export, guide, live, measure_cli, movie, review, scenario, testing
 from gdh.capture import cmd_capture
 from gdh.display import default_choice
 from gdh.godot import GdhError, no_core_dumps
-from gdh.imports import cmd_import
+from gdh.imports import cmd_import, ignore_made, missing_dirs, option_paths
 
 
 def build_parser():
@@ -109,6 +110,9 @@ def main():
         parser.error("arguments after -- go to the game: only capture, live start, movie and export take them")
     if hasattr(args, "game_args"):
         args.game_args = game_args
+    # A folder the command makes for its output in a project gets a .gdignore. Not bridge and events: they change the
+    # project itself (an exec script may make a captures folder of the game's own).
+    made = [] if args.command in ("bridge", "events") else missing_dirs(*output_paths(args))
     try:
         if getattr(args, "display", False) is None:
             args.display = default_choice()
@@ -117,3 +121,23 @@ def main():
         sys.stdout.flush()
         print(f"gdh: {e}", file=sys.stderr)
         sys.exit(1)
+    finally:
+        ignore_made(made)
+
+
+def output_paths(args):
+    """Where a command saves in a Godot project: each option naming where, and the default output of live start,
+    scenario run and export --smoke when they use it (in the working directory's captures/)."""
+    defaults = []
+    try:
+        captures = Path.cwd() / "captures"
+    except OSError:  # the working directory was removed: there's no default output to look for
+        captures = None
+    if captures and args.command == "scenario" and getattr(args, "out", None) is None:
+        defaults.append(captures / "scenarios")
+    if captures and getattr(args, "live_command", None) == "start" and getattr(args, "out", None) is None:
+        defaults.append(captures / "live" / args.session)
+    if captures and args.command == "export" and getattr(args, "smoke", None) is not None and \
+            getattr(args, "smoke_out", None) is None and isinstance(getattr(args, "preset", None), str):
+        defaults.append(captures / "smoke" / re.sub(r"[^A-Za-z0-9_.-]", "_", args.preset))
+    return defaults + option_paths(args)
