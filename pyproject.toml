@@ -1,6 +1,6 @@
 [project]
 name = "gdh"
-version = "0.3.1"
+version = "0.4.0"
 description = "Render Godot scenes off-screen on the real GPU and check them for visual defects"
 readme = "README.md"
 license = "MIT"

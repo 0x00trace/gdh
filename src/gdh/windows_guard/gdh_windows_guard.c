@@ -19,7 +19,13 @@
 
    If Godot's executable doesn't import one of the calls that show the window or move the cursor by name, the guard
    can't stand in for it, and it stops Godot at once (exit code 70) rather than let the game reach the desktop. Once
-   it has, it sets GDH_WINDOWS_GUARD=1 in Godot's environment, which gdh's harness checks before it runs anything. */
+   it has, it sets GDH_WINDOWS_GUARD=1 in Godot's environment, which gdh's harness checks before it runs anything.
+
+   build.sh builds it a second time as wintab32.dll (GDH_WINTAB), for gdh export --smoke of a Windows build
+   (windows_smoke.py). An exported game holds no GDExtension of gdh's, but Godot's display server loads wintab32.dll,
+   the Wacom tablet API, from the game's folder first, before it registers its window class or makes a window: gdh
+   puts this copy beside its copy of the build, and the build itself stays as it was exported. It has none of the
+   tablet API, so Godot goes on without it. */
 #define _WIN32_WINNT 0x0A00
 #include <windows.h>
 #include <commctrl.h>
@@ -368,6 +374,43 @@ static int guard_module(HMODULE module) {
     return replaced;
 }
 
+/* Points Godot's imports at the stand-ins. FALSE, having said why, when one that keeps the game off the desktop
+   can't be. */
+static BOOL guard_start(void) {
+    /* Pinned: the stand-ins stay in place until Godot exits, so this library must too, even if Godot unloads it. */
+    HMODULE self;
+    GetModuleHandleExW(GET_MODULE_HANDLE_EX_FLAG_FROM_ADDRESS | GET_MODULE_HANDLE_EX_FLAG_PIN,
+                       (LPCWSTR)(void *)guard_start, &self);
+    guard_module(GetModuleHandleW(NULL));
+    for (unsigned e = 0; e < sizeof(ESSENTIAL) / sizeof(ESSENTIAL[0]); e++) {
+        BOOL found = FALSE;
+        for (unsigned i = 0; i < STAND_IN_COUNT; i++) {
+            if (lstrcmpA(ESSENTIAL[e], STAND_INS[i].name) == 0) found = replaced_name[i];
+        }
+        if (!found) {
+            say("gdh_windows_guard: this Godot doesn't import ");
+            say(ESSENTIAL[e]);
+            say(" by name, so gdh can't keep the game off the desktop. Stopping Godot.\n");
+            return FALSE;
+        }
+    }
+    SetEnvironmentVariableW(L"GDH_WINDOWS_GUARD", L"1");
+    return TRUE;
+}
+
+#ifdef GDH_WINTAB
+/* wintab32.dll, beside an exported game: Godot loads it as it starts its display server. */
+BOOL WINAPI DllMain(HINSTANCE instance, DWORD reason, LPVOID reserved);
+
+BOOL WINAPI DllMain(HINSTANCE instance, DWORD reason, LPVOID reserved) {
+    (void)instance; (void)reserved;
+    if (reason != DLL_PROCESS_ATTACH) return TRUE;
+    if (!guard_start()) TerminateProcess(GetCurrentProcess(), 70);
+    /* gdh checks the game's log for this: without it, the window may have shown. */
+    say("gdh_windows_guard: keeping the game off the desktop\n");
+    return TRUE;
+}
+#else
 /* GDExtension's entry point, declared here rather than from gdextension_interface.h: this library registers nothing. */
 typedef struct {
     int minimum_initialization_level;
@@ -382,27 +425,11 @@ __declspec(dllexport) unsigned char gdh_windows_guard_init(void *get_proc_addres
 
 __declspec(dllexport) unsigned char gdh_windows_guard_init(void *get_proc_address, void *library, Initialization *init) {
     (void)get_proc_address; (void)library;
-    /* Pinned: the stand-ins stay in place until Godot exits, so this library must too, even if Godot unloads it. */
-    HMODULE self;
-    GetModuleHandleExW(GET_MODULE_HANDLE_EX_FLAG_FROM_ADDRESS | GET_MODULE_HANDLE_EX_FLAG_PIN,
-                       (LPCWSTR)(void *)gdh_windows_guard_init, &self);
-    guard_module(GetModuleHandleW(NULL));
-    for (unsigned e = 0; e < sizeof(ESSENTIAL) / sizeof(ESSENTIAL[0]); e++) {
-        BOOL found = FALSE;
-        for (unsigned i = 0; i < STAND_IN_COUNT; i++) {
-            if (lstrcmpA(ESSENTIAL[e], STAND_INS[i].name) == 0) found = replaced_name[i];
-        }
-        if (!found) {
-            say("gdh_windows_guard: this Godot doesn't import ");
-            say(ESSENTIAL[e]);
-            say(" by name, so gdh can't keep the game off the desktop. Stopping Godot.\n");
-            ExitProcess(70);
-        }
-    }
-    SetEnvironmentVariableW(L"GDH_WINDOWS_GUARD", L"1");
+    if (!guard_start()) ExitProcess(70);
     init->minimum_initialization_level = 0;
     init->userdata = NULL;
     init->initialize = nothing;
     init->deinitialize = nothing;
     return 1;
 }
+#endif

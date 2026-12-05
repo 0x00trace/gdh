@@ -3,7 +3,8 @@ as they are on gdh's display, seen with shot, driven through XTest, waited on, a
 
 Two builds of the clicker run: Godot's release export template beside the clicker's pack, as gdh export writes a Linux
 build (skipped without export templates for this Godot version), and gdh's Godot running the pack (--main-pack), which
-needs none. gdh export --smoke also runs a Windows export under Wine (skipped without Wine or the Windows template)."""
+needs none. gdh export --smoke also runs a Windows export natively on Windows (skipped off WSL on Windows, or without
+the Windows template)."""
 import json
 import os
 import shutil
@@ -16,10 +17,10 @@ import pytest
 from PIL import Image
 
 from conftest import TESTBED, gdh
-from gdh import blackbox, x11
+from gdh import blackbox, windows, windows_smoke, x11
 from gdh.api import godot_version
 from gdh.export import templates_dir
-from gdh.godot import pid_alive
+from gdh.godot import GdhError, pid_alive
 from gdh.live import LiveError, session_path
 
 SESSION = f"test-binary-{os.getpid()}"
@@ -326,62 +327,216 @@ def test_export_smoke_runs_a_real_export(clicker, tmp_path):
     assert proc.returncode == 0 and "smoke: passed" in proc.stdout, proc.stdout + proc.stderr
 
 
-def windows_smoke(clicker, out, *user, seconds="3"):
-    """gdh export --smoke of the clicker's Windows preset, under Wine; skips without Wine or the Windows template."""
-    if not shutil.which("wine"):
-        pytest.skip("needs Wine")
+def smoke_on_windows(clicker, out, *user, seconds="6"):
+    """gdh export --smoke of the clicker's Windows preset, natively on Windows; skips off WSL on Windows, or without the
+    Windows template. Six seconds by default: a fresh copy of the build takes a few to start (Windows scans it)."""
+    why = windows_smoke.unavailable("auto")
+    if why:
+        pytest.skip(f"needs WSL on Windows: {why}")
     if not (templates_dir(godot_version(GODOT), False) / "windows_release_x86_64.exe").is_file():
         pytest.skip("no Godot Windows export template for this version")
     return gdh("export", "--project", clicker, "--preset", "Windows", "--smoke", seconds, "--smoke-out", out,
-               *(["--", *user] if user else []), check=False)
+               "--display", "auto", *(["--", *user] if user else []), check=False)
 
 
-def wine_left():
-    """Processes still running in a smoke run's Wine prefix (WINEPREFIX in a gdh-smoke- directory)."""
-    found = []
-    for entry in os.scandir("/proc"):
-        try:
-            with open(f"/proc/{entry.name}/environ", "rb") as f:
-                env = f.read().split(b"\0")
-        except OSError:
-            continue
-        if any(v.startswith(b"WINEPREFIX=") and b"/gdh-smoke-" in v for v in env):
-            found.append(int(entry.name))
-    return found
+def windows_left():
+    """The clicker still running on Windows, and the folders gdh left there for its builds."""
+    tasks = subprocess.run(["tasklist.exe", "/FI", "IMAGENAME eq clicker.exe", "/FO", "CSV", "/NH"],
+                           capture_output=True, text=True, timeout=30).stdout
+    return [line for line in tasks.splitlines() if line.startswith('"clicker.exe"')] + \
+        sorted(str(p) for p in (windows.root() / "smoke").glob("clicker-*"))
 
 
-def test_export_smoke_runs_a_windows_build_under_wine(clicker, tmp_path):
-    proc = windows_smoke(clicker, tmp_path)
-    assert proc.returncode == 0 and "smoke: passed: ran 3 s under wine-" in proc.stdout, proc.stdout + proc.stderr
+def test_export_smoke_runs_a_windows_build_natively_on_windows(clicker, tmp_path):
+    proc = smoke_on_windows(clicker, tmp_path, seconds="3")
+    assert proc.returncode == 0 and "smoke: passed: ran 3 s on Windows" in proc.stdout, proc.stdout + proc.stderr
     assert "clicker: ready, export true" in (tmp_path / "program.log").read_text()
-    # The window at the size asked for, though Wine counts a title bar nothing draws (wine.FRAME_ROOM).
+    # The game's own screen, at the size asked for, though its window never showed.
     screen = Image.open(tmp_path / "smoke.png").convert("RGB")
     assert screen.size == (1280, 720)
     assert near(screen.getpixel((20, 20)), DARK) and near(screen.getpixel((1260, 710)), DARK)
-    assert wait_for(lambda: not wine_left()), wine_left()
+    assert wait_for(lambda: not windows_left()), windows_left()
+    # The build as it was exported: the guard and override.cfg went beside gdh's copy of it.
+    built = sorted(p.name for p in (clicker / "build" / "windows").iterdir() if p.name != ".gdignore")
+    assert built == ["clicker.exe", "clicker.pck"]
 
 
 def test_export_smoke_fails_a_windows_build_that_crashes_errs_or_exits_early(clicker, tmp_path):
-    crashed = windows_smoke(clicker, tmp_path, "--crash-after", "0.5")
-    assert crashed.returncode == 1 and "the build crashed (exit code" in crashed.stdout, crashed.stdout
-    assert "wine: Unhandled" in crashed.stdout  # the end of its log
-    erring = windows_smoke(clicker, tmp_path, "--error")
+    crashed = smoke_on_windows(clicker, tmp_path, "--crash-after", "0.5")
+    assert crashed.returncode == 1 and "the build crashed (exit code 29)" in crashed.stdout, crashed.stdout
+    assert "Godot crashed (Windows exception 0xC000001D)" in crashed.stdout  # (the end of its log)
+    erring = smoke_on_windows(clicker, tmp_path, "--error")
     assert erring.returncode == 1 and "1 engine error in its log" in erring.stdout
     assert "clicker: an error as it starts" in erring.stdout
-    early = windows_smoke(clicker, tmp_path, "--exit-after", "0.2", "--code", "3")
-    assert early.returncode == 1 and "exited with code 3" in early.stdout and "before 3 s" in early.stdout
-    assert wait_for(lambda: not wine_left()), wine_left()
+    early = smoke_on_windows(clicker, tmp_path, "--exit-after", "0.2", "--code", "3")
+    assert early.returncode == 1 and "exited with code 3" in early.stdout and "before 6 s" in early.stdout
+    assert wait_for(lambda: not windows_left()), windows_left()
 
 
-def test_export_smoke_of_a_windows_preset_says_when_wine_is_missing(clicker, tmp_path):
-    # Godot, and nothing else, on PATH: it fails before exporting.
-    (tmp_path / "bin").mkdir()
-    (tmp_path / "bin" / "godot").symlink_to(GODOT)
-    proc = subprocess.run([sys.executable, "-m", "gdh", "export", "--project", str(clicker), "--preset", "Windows",
-                           "--smoke", "2", "--out", str(tmp_path / "game.exe")], capture_output=True, text=True,
-                          env={**os.environ, "PATH": str(tmp_path / "bin")}, timeout=120)
-    assert proc.returncode == 1 and "under Wine" in proc.stderr and "pacman -S wine" in proc.stderr, proc.stderr
+def test_export_smoke_runs_a_windows_dedicated_server_build(clicker, tmp_path):
+    """A dedicated server build runs headless: no window to guard, and no screen to save."""
+    server = clicker.parent / "server"
+    if not server.exists():
+        shutil.copytree(clicker, server, ignore=shutil.ignore_patterns("build", ".godot"))
+        (server / "export_presets.cfg").write_text(
+            PRESETS.replace('name="Windows"\nplatform="Windows Desktop"\nrunnable=true\n',
+                            'name="Windows"\nplatform="Windows Desktop"\nrunnable=true\ndedicated_server=true\n'))
+    proc = smoke_on_windows(server, tmp_path, seconds="3")
+    assert proc.returncode == 0 and "smoke: passed: ran 3 s on Windows; screen: none (a headless build" in proc.stdout, \
+        proc.stdout + proc.stderr
+    assert wait_for(lambda: not windows_left()), windows_left()
+
+
+def test_export_smoke_of_a_windows_preset_runs_only_on_windows(clicker, tmp_path):
+    def smoke(*options, **env):
+        return subprocess.run([sys.executable, "-m", "gdh", "export", "--project", str(clicker), "--preset", "Windows",
+                               "--smoke", "2", "--out", str(tmp_path / "game.exe"), *options], capture_output=True,
+                              text=True, env={**os.environ, **env}, timeout=120)
+
+    # Off WSL, and on an X display, it's refused before exporting: gdh doesn't run Windows builds under Wine.
+    off = smoke("--display", "auto", WSL_DISTRO_NAME="")
+    assert off.returncode == 1 and "natively on Windows, from WSL, never under Wine" in off.stderr, off.stderr
+    assert "gdh isn't running under WSL here" in off.stderr
+    x = smoke("--display", "xvfb")
+    assert x.returncode == 1 and "--display xvfb is an X display" in x.stderr, x.stderr
     assert not (tmp_path / "game.exe").exists()
+
+
+def test_a_windows_build_is_copied_with_its_folder(tmp_path):
+    def files(folder, names, old=()):
+        for name in (*names, *old):
+            (folder / name).parent.mkdir(parents=True, exist_ok=True)
+            (folder / name).write_bytes(b"MZ")
+        for name in old:
+            os.utime(folder / name, (time.time() - 3600, time.time() - 3600))
+
+    # The files beside the build, whenever they were put there (GodotSteam's steam_appid.txt), and what the export
+    # wrote in folders (a C# build's data folder, named for its assembly; the D3D12 libraries); not a folder that was
+    # there before (it may be anything: --out ~/game.exe), a hidden file, a broken link or gdh's mark.
+    build = tmp_path / "build"
+    files(build, ["game.exe", "game.pck", "x86_64/D3D12Core.dll", "data_MyGame_windows_x86_64/MyGame.dll", ".gdignore"],
+          old=["steam_appid.txt", ".env", "mods/big.pck", "x86_64/old.dll"])
+    (build / "gone").symlink_to(build / "nowhere")
+    # A dependency the export wrote again into folders that were there before (a GDExtension's, by its target path).
+    files(build, [], old=["vendor/plugins/helper.dll"])
+    for folder in (build / "vendor" / "plugins", build / "vendor"):
+        os.utime(folder, (time.time() - 3600, time.time() - 3600))
+    since = time.time_ns()
+    (build / "vendor" / "plugins" / "helper.dll").write_bytes(b"MZ again")
+    assert windows_smoke.build_files(build / "game.exe", since) == [
+        "data_MyGame_windows_x86_64/MyGame.dll", "game.exe", "game.pck", "steam_appid.txt", "vendor/plugins/helper.dll",
+        "x86_64/D3D12Core.dll"]
+    # A build exported into the project's own folder: the files beside it, and none of the project's folders.
+    project = tmp_path / "project"
+    files(project, [], old=["project.godot", "art/hero.png"])
+    since = time.time_ns()
+    files(project, ["game.exe", "game.pck", "libgame.windows.x86_64.dll"])
+    assert windows_smoke.build_files(project / "game.exe", since) == ["game.exe", "game.pck",
+                                                                     "libgame.windows.x86_64.dll", "project.godot"]
+
+
+def fake_windows(tmp_path, monkeypatch, script):
+    """windows_smoke.run without Windows: gdh's folder on Windows is one here, and gdh's launcher a shell script that
+    plays the game, run in the copy's folder (so ../gdh is where gdh asks for the screen). Returns a stand-in build:
+    an x86_64 Windows executable's header, beside a pack."""
+    monkeypatch.setenv("GDH_WINDOWS_DIR", str(tmp_path / "windows"))
+    launcher = tmp_path / "launcher.sh"
+    launcher.write_text("#!/bin/sh\n" + script)
+    launcher.chmod(0o755)
+    monkeypatch.setattr(windows, "launcher", lambda: launcher)
+    build = tmp_path / "build"
+    build.mkdir()
+    exe = build / "game.exe"
+    exe.write_bytes(b"MZ" + bytes(58) + (64).to_bytes(4, "little") + b"PE\0\0" + windows.AMD64.to_bytes(2, "little"))
+    (build / "game.pck").write_bytes(b"GDPC")
+    return exe
+
+
+def saves_its_screen(tmp_path):
+    """The stand-in game's script: it starts as gdh_smoke.gd does, and saves its screen when gdh asks."""
+    Image.new("RGB", (64, 36), DARK).save(tmp_path / "screen.png")
+    return ('echo "gdh_windows_guard: keeping the game off the desktop"; echo "gdh_smoke: watching"; pwd\n'
+            'while [ ! -e ../gdh/shoot ]; do sleep 0.05; done\n'
+            f'cp {tmp_path / "screen.png"} ../gdh/smoke.png\n'
+            'sleep 30\n')
+
+
+def test_a_windows_build_that_crashes_while_gdh_waits_for_its_screen_fails(tmp_path, monkeypatch):
+    exe = fake_windows(tmp_path, monkeypatch, 'echo "gdh_smoke: watching"\n'
+                                              'while [ ! -e ../gdh/shoot ]; do sleep 0.05; done\n'
+                                              'echo "gdh_windows_launch: Godot crashed (Windows exception 0xC0000005)"\n'
+                                              'exit 5\n')
+    passed, lines = windows_smoke.run(exe, 1, tmp_path / "out", "640x360", [])
+    assert not passed and "crashed (exit code 5)" in lines[0], lines
+
+
+def test_a_windows_smoke_needs_no_x_display(tmp_path, monkeypatch):
+    exe = fake_windows(tmp_path, monkeypatch, saves_its_screen(tmp_path))
+    monkeypatch.delenv("DISPLAY", raising=False)
+    passed, lines = windows_smoke.run(exe, 1, tmp_path / "out", "640x360", [])
+    assert passed and lines[0] == f"ran 1 s on Windows; screen: {tmp_path / 'out' / 'smoke.png'}", lines
+    assert Image.open(tmp_path / "out" / "smoke.png").size == (64, 36)
+
+
+def test_a_windows_build_runs_from_one_folder_run_after_run(tmp_path, monkeypatch):
+    """Windows remembers each program it runs by its path (the shell's MuiCache): one folder a build keeps its entry to
+    one. The folder is gone after each run."""
+    exe = fake_windows(tmp_path, monkeypatch, saves_its_screen(tmp_path))
+    folders = []
+    for _ in range(2):
+        assert windows_smoke.run(exe, 1, tmp_path / "out", "640x360", [])[0]
+        folders.append((tmp_path / "out" / "program.log").read_text().splitlines()[1])
+    assert folders[0] == folders[1] and not Path(folders[0]).exists(), folders
+
+
+def test_a_windows_build_the_guard_didnt_hold_fails(tmp_path, monkeypatch):
+    """No line from gdh's window guard in the log (a template that never loads the tablet API, say), and no
+    gdh_smoke.gd to stop it (a build that ignores override.cfg): its window may have shown, so it fails."""
+    exe = fake_windows(tmp_path, monkeypatch, 'echo "Godot Engine (a stand-in)"\nsleep 30\n')
+    monkeypatch.setattr(windows_smoke, "SHOT_SECONDS", 0.5)
+    passed, lines = windows_smoke.run(exe, 1, tmp_path / "out", "640x360", [])
+    assert not passed and "without gdh's window guard" in lines[0], lines
+
+
+def test_a_windows_smoke_checks_its_resolution(tmp_path, monkeypatch):
+    exe = fake_windows(tmp_path, monkeypatch, "sleep 30\n")
+    with pytest.raises(GdhError):
+        windows_smoke.run(exe, 1, tmp_path / "out", "800x600x1", [])
+
+
+def test_the_runner_stays_in_gdhs_folder_and_starts_the_program_in_its_own(tmp_path):
+    """(A relative PYTHONPATH, as with PYTHONPATH=src, must still find gdh from the runner.)"""
+    log, exit_file = tmp_path / "log", tmp_path / "exit.json"
+    (tmp_path / "game").mkdir()
+    runner, pid = blackbox.run(["sh", "-c", "pwd; sleep 30"], dict(os.environ), log, exit_file, "test",
+                               cwd=tmp_path / "game")
+    try:
+        assert wait_for(lambda: log.read_text().strip())
+        assert log.read_text().strip() == str(tmp_path / "game")
+        assert os.readlink(f"/proc/{runner.pid}/cwd") == os.getcwd()
+    finally:
+        blackbox.stop_run(pid, runner, None, "test")
+
+
+def test_a_windows_build_that_exits_after_its_time_passes(tmp_path, monkeypatch):
+    """A game alive at the end of its seconds ran them, as on Linux, though it exits before it saves its screen."""
+    exe = fake_windows(tmp_path, monkeypatch, 'echo "gdh_windows_guard: keeping the game off the desktop"\n'
+                                              'echo "gdh_smoke: watching"\n'
+                                              'while [ ! -e ../gdh/shoot ]; do sleep 0.05; done\n'
+                                              'exit 0\n')
+    passed, lines = windows_smoke.run(exe, 1, tmp_path / "out", "640x360", [])
+    assert passed and lines[0].startswith("ran 1 s on Windows; screen: none (it exited with code 0"), lines
+
+
+def test_a_windows_smoke_passes_the_gpu_index_and_says_why_theres_no_screen(tmp_path, monkeypatch):
+    # A build that ignores override.cfg (application/config/disable_project_settings_override) has no gdh_smoke.gd.
+    exe = fake_windows(tmp_path, monkeypatch, 'echo "gdh_windows_guard: keeping the game off the desktop"\n'
+                                              'echo "$@"\nsleep 30\n')
+    monkeypatch.setenv("GDH_GPU_INDEX", "1")
+    monkeypatch.setattr(windows_smoke, "SHOT_SECONDS", 0.5)
+    passed, lines = windows_smoke.run(exe, 1, tmp_path / "out", "640x360", [])
+    assert "--gpu-index 1" in (tmp_path / "out" / "program.log").read_text()
+    assert passed and "screen: none" in lines[0] and "override.cfg" in lines[0], lines
 
 
 def test_exports_are_told_from_other_programs_and_endings_described(tmp_path):
@@ -397,18 +552,14 @@ def test_exports_are_told_from_other_programs_and_endings_described(tmp_path):
     assert blackbox.export_pack(other) is None
     assert blackbox.command(other, ["--a"], "640x360", None) == [str(other), "--a"]
     assert blackbox.command(beside, ["--a"], "640x360", beside)[-2:] == ["--", "--a"]
-    # A Windows build runs under Wine, with no X11 display driver: Windows has only its own.
-    windows = blackbox.command(tmp_path / "game.exe", [], "640x360", beside, "/usr/bin/wine")
-    assert windows[:2] == ["/usr/bin/wine", str(tmp_path / "game.exe")] and "--display-driver" not in windows
     log = tmp_path / "log"
     log.write_text("handle_crash: Program crashed with signal 11\n")
     assert blackbox.describe_exit({"code": -11, "seconds": 1, "idle": False}, log).startswith("crashed with signal 11 "
                                                                                             "(SIGSEGV)")
     assert blackbox.describe_exit({"code": -15, "seconds": 1, "idle": False}, tmp_path / "none").startswith(
         "was ended with signal 15 (SIGTERM)")
-    # A Windows program's crash under Wine ends with an exit code: the log says it crashed.
-    log.write_text("CrashHandlerException: Program crashed with signal 4\n"
-                   "wine: Unhandled illegal instruction at address 00007FF60534BB0E (thread 0024)\n")
+    # On Windows a crash ends the program with an exit code: gdh's launcher says in the log that it was one.
+    log.write_text("gdh_windows_launch: Godot crashed (Windows exception 0xC000001D)\n")
     assert blackbox.describe_exit({"code": 29, "seconds": 1, "idle": False}, log).startswith("crashed (exit code 29)")
     assert blackbox.describe_exit({"code": 29, "seconds": 1, "idle": False}, tmp_path / "none").startswith(
         "exited with code 29")

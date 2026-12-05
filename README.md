@@ -40,7 +40,7 @@ uv tool install git+https://github.com/astrosteveo/gdh
 ```
 
 This puts `gdh` on your `PATH`, and `uv tool upgrade gdh` updates it. To install a release instead of the latest
-commit, name its tag: `uv tool install git+https://github.com/astrosteveo/gdh@v0.3.1`.
+commit, name its tag: `uv tool install git+https://github.com/astrosteveo/gdh@v0.4.0`.
 
 To work on gdh itself, clone the repo and run it there with `uv run gdh ...`.
 
@@ -376,7 +376,7 @@ gdh export --project path/to/game --preset Linux     # release build to the pres
 gdh export --project path/to/game --preset Linux --pack   # the .pck alone, no templates needed
 ```
 
-It checks the preset and the export templates for the exact Godot version first, and says what's missing. `--smoke SECONDS` then runs the build off-screen for that long, fails on a crash, an early exit or engine errors in its log, and saves `smoke.png`. A Windows build runs under Wine (`wine` on `PATH`), in a Wine prefix of its own that's deleted afterwards.
+It checks the preset and the export templates for the exact Godot version first, and says what's missing. `--smoke SECONDS` then runs the build off-screen for that long, fails on a crash, an early exit or engine errors in its log, and saves `smoke.png`. Each build runs natively: a Linux one on Linux, and a Windows one on Windows, from WSL, on the real GPU, with its window kept off your desktop by the same guard as `--display windows`. gdh never runs a Windows build under Wine, so off WSL it says so before exporting.
 
 To drive an exported build, a launcher or any other X program as it is (where `OS.has_feature("editor")` matters), run it as a black box on gdh's display: `gdh live start --binary build/game.x86_64`, then `wait --log REGEX`, `shot`, `input --click X,Y --type TEXT --key Return`, `status` and `stop`. Shots read the display, input goes through XTest, and gdh gives the window the focus so one click is one click. Commands that need gdh's harness (`step`, `eval`, `tree`, `find`) say so. See [docs/live.md](docs/live.md).
 
@@ -433,7 +433,7 @@ With Godot for Windows (`--display windows`), the game's window is on your deskt
 | `src/gdh/compare.py`, `review.py` | Options side by side: `gdh live sweep`, `gdh capture --matrix` and their grids, and `gdh review`'s page for the user's choice |
 | `src/gdh/editor_bridge.py`, `src/gdh/addon/gdh_bridge/` | `gdh bridge`, and the bridge that runs in the editor (the addon a project installs, or gdh's headless editor) |
 | `src/gdh/hooks.py`, `hooks/` | The Claude Code hooks around Write and Edit, and the band above the prompt (`hooks/register.tsx`, its state in `types/`) |
-| `src/gdh/api.py`, `testing.py`, `export.py` | `gdh api`, `gdh test` and `gdh export` |
+| `src/gdh/api.py`, `testing.py`, `export.py`, `windows_smoke.py` | `gdh api`, `gdh test` and `gdh export`, whose `--smoke` runs a Windows build on Windows |
 | `src/gdh/harness/capture.gd` | Runs inside Godot. Saves the views, runs the probes and writes `report.json`. |
 | `src/gdh/harness/live.gd`, `bridge.gd` | Run inside Godot for `gdh live`. The bridge takes commands over a local socket. |
 | `src/gdh/annotate.py`, `src/gdh/harness/annotate.gd`, `pick.gd` | `gdh live shot --annotate`: the geometry the game reports, and the drawing and labels over the shot; and `gdh live pick`, what's drawn at a pixel |

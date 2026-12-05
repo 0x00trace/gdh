@@ -76,6 +76,12 @@ def test_smoke_without_a_preset_lists_the_presets(project):
     assert proc.returncode == 0 and "Linux   [Linux]" in proc.stdout, proc.stderr
 
 
+def test_smoke_takes_a_number_of_seconds(project):
+    for value in ("nan", "inf", "0", "-1"):
+        proc = gdh("export", "--project", project, "--preset", "Linux", "--smoke", value, check=False)
+        assert proc.returncode == 2 and "a number of seconds above 0" in proc.stderr, (value, proc.stderr)
+
+
 def test_a_gdignore_gdh_cannot_check_doesnt_stop_an_export(project):
     if os.geteuid() == 0:
         pytest.skip("root reads every folder")

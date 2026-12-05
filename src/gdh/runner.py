@@ -38,6 +38,7 @@ def main():
     parser.add_argument("--mark", required=True)
     parser.add_argument("--idle-timeout", type=float, default=0)
     parser.add_argument("--session-file")
+    parser.add_argument("--cwd", help="The program's working directory (the runner keeps gdh's)")
     parser.add_argument("command", nargs=argparse.REMAINDER)
     args = parser.parse_args()
     command = args.command[1:] if args.command[:1] == ["--"] else args.command
@@ -48,18 +49,19 @@ def main():
     env[spawned.VAR] = args.mark
     started = time.time()
     try:
-        display = x11.Display(env["DISPLAY"])  # until this process exits (never closed: the display may be gone by then)
+        # Until this process exits (never closed: the display may be gone by then). A Windows build has none.
+        display = x11.Display(env["DISPLAY"]) if env.get("DISPLAY") else None
     except GdhError as e:
         print(json.dumps({"error": str(e)}), flush=True)
         return 1
     try:
         with open(args.log, "w") as log:
             proc = subprocess.Popen(command, stdout=log, stderr=subprocess.STDOUT, stdin=subprocess.DEVNULL, env=env,
-                                    start_new_session=True)
+                                    cwd=args.cwd, start_new_session=True)
     except OSError as e:
         print(json.dumps({"error": f"Couldn't run {command[0]}: {e.strerror or e}"}), flush=True)
         return 1
-    print(json.dumps({"pid": proc.pid, "display": display.name}), flush=True)
+    print(json.dumps({"pid": proc.pid, "display": display.name if display else None}), flush=True)
     devnull = os.open(os.devnull, os.O_WRONLY)
     os.dup2(devnull, sys.stdout.fileno())
     idle = False

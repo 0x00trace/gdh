@@ -20,7 +20,7 @@ there, and xdg-open and its kin are stand-ins that log what would have opened. V
 are turned off, since the screen would show them.
 
 gdh export --smoke runs a build the same way for a number of seconds, and fails on a crash, an early exit or engine
-errors in its log (smoke()). A Windows build runs under Wine there, in a Wine prefix of its own (wine.py).
+errors in its log (smoke()). A Windows build runs natively on Windows instead (windows_smoke.py).
 """
 import argparse
 import json
@@ -34,7 +34,7 @@ import tempfile
 import time
 from pathlib import Path
 
-from gdh import companions, live, spawned, wine, x11
+from gdh import companions, live, spawned, x11
 from gdh.display import open_display, parse_resolution
 from gdh.editor_bridge import parse_engine_errors
 from gdh.godot import godot_env, kill_groups, pid_alive, write_alert_shims
@@ -52,9 +52,9 @@ exit 0
 """
 # Signals that mean the program crashed, rather than was stopped.
 CRASH_SIGNALS = {signal.SIGSEGV, signal.SIGABRT, signal.SIGBUS, signal.SIGILL, signal.SIGFPE, signal.SIGTRAP}
-# Log lines that mean it crashed: Godot's crash handler's (on Linux and Windows), and Wine's for a Windows program,
-# which ends with an exit code rather than a signal.
-CRASH_LINES = ("Program crashed with signal", "wine: Unhandled ")
+# Log lines that mean it crashed: Godot's crash handler's, and on Windows, where a crash ends the program with an exit
+# code rather than a signal, gdh's launcher's (windows_guard/gdh_windows_launch.c).
+CRASH_LINES = ("Program crashed with signal", "gdh_windows_launch: Godot crashed")
 # What a --binary session takes, besides start; anything else needs the harness (PASS goes to live as it is).
 COMMANDS = ("stop", "status", "shot", "input", "wait")
 PASS = ("list",)
@@ -89,15 +89,13 @@ def export_pack(binary):
     return beside if beside.is_file() else None
 
 
-def command(binary, game_args, resolution, pack, wine=None):
-    """The command line: an export gets Godot's off-screen options first, and its arguments after Godot's --. With
-    wine, a Windows build runs under it: its one display driver is Windows's, which Wine draws on X."""
+def command(binary, game_args, resolution, pack):
+    """The command line: an export gets Godot's off-screen options first, and its arguments after Godot's --."""
     if pack is None:
         return [str(binary), *game_args]
     gpu = ["--gpu-index", os.environ["GDH_GPU_INDEX"]] if "GDH_GPU_INDEX" in os.environ else []
-    driver = [] if wine else ["--display-driver", "x11"]
-    return [*([str(wine)] if wine else []), str(binary), *driver, "--audio-driver", "Dummy", "--resolution",
-            resolution, *gpu, *(["--", *game_args] if game_args else [])]
+    return [str(binary), "--display-driver", "x11", "--audio-driver", "Dummy", "--resolution", resolution, *gpu,
+            *(["--", *game_args] if game_args else [])]
 
 
 def write_shims(directory):
@@ -125,12 +123,14 @@ def program_env(shims, display):
     return env
 
 
-def run(cmd, env, log, exit_file, mark, idle_timeout=0, session_file=None):
-    """Start the program under runner.py. Returns (the runner's Popen, the program's pid)."""
+def run(cmd, env, log, exit_file, mark, idle_timeout=0, session_file=None, cwd=None):
+    """Start the program under runner.py, the program in cwd (the runner stays in gdh's, where a relative PYTHONPATH
+    finds gdh). Returns (the runner's Popen, the program's pid)."""
     Path(exit_file).unlink(missing_ok=True)
     runner = subprocess.Popen([sys.executable, "-m", "gdh.runner", "--log", str(log), "--exit-file", str(exit_file),
                                "--mark", mark, "--idle-timeout", str(idle_timeout),
-                               *(["--session-file", str(session_file)] if session_file else []), "--", *cmd],
+                               *(["--session-file", str(session_file)] if session_file else []),
+                               *(["--cwd", str(cwd)] if cwd else []), "--", *cmd],
                               env=env, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL,
                               start_new_session=True)
     line = runner.stdout.readline()
@@ -176,6 +176,18 @@ def read_exit(exit_file, wait=0.0):
             if time.monotonic() >= deadline:
                 return None
             time.sleep(0.05)
+
+
+def crashed(ended, log):
+    """Whether the program's end ({"code", ...}) was a crash: a crash line in its log, or a signal that means one."""
+    if ended is None:
+        return False
+    if any(line in tail_text(log, 200) for line in CRASH_LINES):
+        return True
+    try:
+        return ended["code"] < 0 and signal.Signals(-ended["code"]) in CRASH_SIGNALS
+    except ValueError:
+        return False
 
 
 def describe_exit(ended, log):
@@ -740,31 +752,23 @@ def add_live_parsers(commands, command):
 
 # --- gdh export --smoke --------------------------------------------------------------------------------------------
 
-def smoke(cmd, seconds, out, display_choice, resolution, wine_binary=None):
-    """Run a build black-box for `seconds` and check it: still running at the end, and no engine errors in its log.
-    Saves the screen at the end to <out>/smoke.png. With wine_binary, cmd runs a Windows build under Wine, in a prefix
-    of its own (wine.py). Returns (passed, report lines)."""
+def smoke(cmd, seconds, out, display_choice, resolution):
+    """Run a Linux build black-box for `seconds` and check it: still running at the end, and no engine errors in its
+    log. Saves the screen at the end to <out>/smoke.png. Returns (passed, report lines). A Windows build runs natively
+    on Windows instead (windows_smoke.py)."""
     out = Path(out)
     out.mkdir(parents=True, exist_ok=True)
     log, exit_file = out / "program.log", out / "exit.json"
     mark = os.urandom(8).hex()
-    width, height = parse_resolution(resolution)
     with tempfile.TemporaryDirectory(prefix="gdh-smoke-") as tmp:
         shims = write_shims(Path(tmp) / "shims")
-        # Under Wine a window's title bar counts against the screen, though nothing draws one here: on a screen the
-        # window's size, Godot makes the window shorter to fit. The screen is taller, and the window's part is saved.
-        screen = f"{width}x{height + wine.FRAME_ROOM}" if wine_binary else resolution
-        display = open_display(display_choice, screen, out / "display.log")
+        display = open_display(display_choice, resolution, out / "display.log")
         env = program_env(shims, display.name)
         pid = runner = None
         try:
             # Hold a connection to the display for the run: an X server started with -terminate exits when its last
             # client leaves, which a program that restarts its window would otherwise be.
             with x11.Display(display.name) as d:
-                if wine_binary:
-                    env = wine.environment(env, tmp)
-                    # Marked as the build is, so the cleanup finds wineserver and Wine's services however it ends.
-                    wine.boot(wine_binary, {**env, spawned.VAR: mark}, out / "wineboot.log")
                 runner, pid = run(cmd, env, log, exit_file, mark)
                 deadline = time.monotonic() + seconds
                 windows = []
@@ -775,21 +779,19 @@ def smoke(cmd, seconds, out, display_choice, resolution, wine_binary=None):
                 shot = None
                 if alive:
                     shot = out / "smoke.png"
-                    image = x11.grab(display.name)
-                    shown = [w for w in d.windows() if not w["popup"]]
-                    if wine_binary and shown:
-                        w = shown[-1]
-                        image = image.crop((w["x"], w["y"], w["x"] + w["width"], w["y"] + w["height"]))
-                    image.save(shot)
+                    x11.grab(display.name).save(shot)
         finally:
-            if wine_binary:
-                wine.stop(wine_binary, env)
             stop_run(pid, runner, display, mark)
+    return smoke_report(alive, seconds, "" if windows else ", and showed no window", shot, exit_file, log)
+
+
+def smoke_report(alive, seconds, how, screen, exit_file, log):
+    """A smoke run's verdict and report lines: passed when the build ran to the end with no engine errors in its log.
+    how follows "ran N s" (", and showed no window", " on Windows"); screen is the screen saved, or why there's none."""
     errors = merge([e for e in parse_engine_errors(Path(log).read_text(errors="replace")) if e["type"] != "warning"])
     lines, passed = [], alive and not errors
     if alive:
-        under = f" under {wine.version(wine_binary)}" if wine_binary else ""
-        lines.append(f"ran {seconds:g} s{under}{'' if windows else ', and showed no window'}; screen: {shot}")
+        lines.append(f"ran {seconds:g} s{how}; screen: {screen}")
     else:
         ended = read_exit(exit_file, 2)
         lines.append(f"the build {describe_exit(ended, log)}, before {seconds:g} s. Last lines of {log}:\n"
