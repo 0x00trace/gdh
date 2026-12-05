@@ -5,26 +5,30 @@ templates for its exact version, in ~/.local/share/godot/export_templates/<versi
 what's missing, imports the project if its import cache is stale, runs the export, and reports the errors it raised
 and the files it wrote. --pack writes only the game's data (.pck), which needs no templates.
 
---smoke SECONDS then runs the build as a --binary session runs a program (blackbox.py), on a display of gdh's, for that
-long, and fails on a crash, an early exit or engine errors in its log; it saves the screen at the end. A Windows build
-runs under Wine, in a Wine prefix of its own (wine.py). A pack runs on gdh's Godot (--main-pack), which is the editor
-build, so OS.has_feature("editor") is true there as it isn't in an export.
+--smoke SECONDS then runs the build for that long, and fails on a crash, an early exit or engine errors in its log; it
+saves the screen at the end. Each build runs natively: a Linux one as a --binary session runs a program (blackbox.py),
+on a display of gdh's, and a Windows one on Windows, from WSL, on the real GPU, with its window kept off the user's
+desktop (windows_smoke.py). gdh never runs a Windows build under Wine. A pack runs on gdh's Godot (--main-pack), which
+is the editor build, so OS.has_feature("editor") is true there as it isn't in an export.
 """
+import argparse
+import math
 import os
 import re
 import shlex
 import shutil
 import subprocess
 import sys
+import time
 from pathlib import Path
 
-from gdh import blackbox, wine
+from gdh import blackbox, windows_smoke
 from gdh.api import godot_version
 from gdh.editor_bridge import parse_engine_errors
 from gdh.godot import GdhError, alert_shims, build_csharp, csharp_project, godot_binary, godot_env
 from gdh.imports import ensure_imported, ignore_made, missing_dirs
 
-# The export platforms --smoke runs: Linux as it is, Windows under Wine.
+# The export platforms --smoke runs: Linux on Linux, Windows on Windows (from WSL).
 LINUX = ("Linux", "Linux/X11")
 WINDOWS = ("Windows Desktop",)
 
@@ -86,13 +90,15 @@ def cmd_export(args):
     out_path = (project / out).resolve() if not os.path.isabs(out) else Path(out)
     if args.pack and out_path.suffix not in (".pck", ".zip"):
         out_path = out_path.with_suffix(".pck")
-    wine_binary = None
-    if args.smoke is not None and not args.pack:
-        if chosen["platform"] in WINDOWS:
-            wine_binary = wine.find()
-        elif chosen["platform"] not in LINUX:
-            raise GdhError(f"--smoke runs a Linux build, or a Windows one under Wine, and the preset {args.preset!r} "
-                           f"is for {chosen['platform']}.")
+    on_windows = args.smoke is not None and not args.pack and chosen["platform"] in WINDOWS
+    if on_windows:
+        why = windows_smoke.unavailable(args.display)
+        if why:
+            raise GdhError(f"--smoke runs a Windows build natively on Windows, from WSL, never under Wine, and {why}. "
+                           f"Smoke-test a Linux preset here, or the Windows one from WSL on Windows.")
+    elif args.smoke is not None and not args.pack and chosen["platform"] not in LINUX:
+        raise GdhError(f"--smoke runs a Linux build on Linux, or a Windows one on Windows from WSL, and the preset "
+                       f"{args.preset!r} is for {chosen['platform']}.")
     binary = godot_binary(project)
     csharp = csharp_project(project) is not None
     if not args.pack:
@@ -118,6 +124,7 @@ def cmd_export(args):
     flag = "--export-pack" if args.pack else ("--export-debug" if args.debug else "--export-release")
     cmd = [binary, "--headless", "--path", str(project), flag, args.preset, str(out_path)]
     before = out_path.stat().st_mtime_ns if out_path.exists() else None
+    started = time.time_ns()
     with alert_shims() as shims:
         # The real data directory: that's where the export templates are.
         env = godot_env(shims, ":gdh-no-display", game=False)
@@ -140,26 +147,39 @@ def cmd_export(args):
         for e in errors[:15]:
             print(f"  {e['type']}: {e['message']} at {e['where']}")
     if args.smoke is not None:
-        return smoke(args, binary, out_path, wine_binary)
+        return smoke(args, binary, out_path, on_windows, started)
     return 0
 
 
-def smoke(args, binary, out_path, wine_binary=None):
-    """Run the build black-box for --smoke seconds: a pack on gdh's Godot, an export as it is, a Windows one under
-    wine_binary."""
-    if args.pack:
-        cmd = blackbox.command(shutil.which(binary) or binary, args.game_args, args.resolution, out_path)
-        cmd[1:1] = ["--main-pack", str(out_path)]
-    elif blackbox.export_pack(out_path):
-        cmd = blackbox.command(out_path, args.game_args, args.resolution, out_path, wine_binary)
-    else:
+def smoke(args, binary, out_path, on_windows=False, started=None):
+    """Run the build for --smoke seconds: a pack on gdh's Godot, a Linux export as it is, a Windows one on Windows."""
+    if not args.pack and not blackbox.export_pack(out_path):
         raise GdhError(f"--smoke found no pack in or beside {out_path}, so it isn't a Godot build it can run.")
     out = Path(args.smoke_out or Path.cwd() / "captures" / "smoke" / re.sub(r"[^A-Za-z0-9_.-]", "_", args.preset))
-    passed, lines = blackbox.smoke(cmd, args.smoke, out.resolve(), args.display, args.resolution, wine_binary)
+    if on_windows:
+        passed, lines = windows_smoke.run(out_path, args.smoke, out.resolve(), args.resolution, args.game_args, started)
+    else:
+        if args.pack:
+            cmd = blackbox.command(shutil.which(binary) or binary, args.game_args, args.resolution, out_path)
+            cmd[1:1] = ["--main-pack", str(out_path)]
+        else:
+            cmd = blackbox.command(out_path, args.game_args, args.resolution, out_path)
+        passed, lines = blackbox.smoke(cmd, args.smoke, out.resolve(), args.display, args.resolution)
     print(f"smoke: {'passed' if passed else 'FAILED'}: " + "\n".join(lines))
     if not passed:
         raise GdhError(f"The smoke run of {out_path.name} failed (above).")
     return 0
+
+
+def seconds_above_zero(text):
+    """--smoke's value: a number of seconds above 0 (not nan or inf, which would skip the run or never end it)."""
+    try:
+        value = float(text)
+    except ValueError:
+        value = math.nan
+    if not math.isfinite(value) or value <= 0:
+        raise argparse.ArgumentTypeError(f"{text!r} isn't a number of seconds above 0")
+    return value
 
 
 def add_parser(sub, add_display_option):
@@ -172,10 +192,10 @@ def add_parser(sub, add_display_option):
     p.add_argument("--list", action="store_true", help="List the project's presets")
     p.add_argument("--timeout", type=int, default=1800, help="Seconds before the export is stopped (default 1800)")
     p.add_argument("--no-build", action="store_true", help="Don't build a C# project's assemblies first")
-    p.add_argument("--smoke", type=float, metavar="SECONDS",
-                   help="Then run the build off-screen for SECONDS (a Windows build under Wine), and fail on a crash, "
-                        "an early exit or engine errors in its log; saves the screen at the end (arguments after -- go "
-                        "to the game)")
+    p.add_argument("--smoke", type=seconds_above_zero, metavar="SECONDS",
+                   help="Then run the build off-screen for SECONDS (a Windows build natively on Windows, from WSL), "
+                        "and fail on a crash, an early exit or engine errors in its log; saves the screen at the end "
+                        "(arguments after -- go to the game)")
     p.add_argument("--smoke-out", metavar="DIR", help="The smoke run's log and screen (default: ./captures/smoke/<preset>)")
     p.add_argument("--resolution", default="1280x720", help="The smoke run's window (default 1280x720)")
     add_display_option(p)

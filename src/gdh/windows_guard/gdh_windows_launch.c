@@ -26,12 +26,25 @@ static void say(const char *text) {
     WriteFile(GetStdHandle(STD_ERROR_HANDLE), text, lstrlenA(text), &written, NULL);
 }
 
+/* An exit code that is a Windows exception's (0xC0000005, an access violation) means Godot crashed: WSL sees only its
+   low byte (5), which a game could exit with too, so the launcher says so in the log, where gdh finds it. */
+static void say_if_crashed(DWORD code) {
+    if ((code & 0xF0000000) != 0xC0000000) return;
+    char text[] = "gdh_windows_launch: Godot crashed (Windows exception 0x00000000)\n";
+    char *digit = text + lstrlenA(text) - 3;  /* (the last of the eight) */
+    for (int i = 0; i < 8; i++, code >>= 4) *digit-- = "0123456789ABCDEF"[code & 0xF];
+    say(text);
+}
+
 int main(void) {
     LPWSTR command = after_first_argument(GetCommandLineW());
     if (!*command) {
         say("usage: gdh_windows_launch.exe GODOT.exe [ARGUMENTS...]\n");
         return 2;
     }
+    /* No dialog for a crash or a missing disk: Godot, and what it starts, inherit this, so a game that crashes ends
+       with its exit code rather than wait behind Windows Error Reporting's window on the user's desktop. */
+    SetErrorMode(SEM_FAILCRITICALERRORS | SEM_NOGPFAULTERRORBOX);
     HANDLE job = CreateJobObjectW(NULL, NULL);
     JOBOBJECT_EXTENDED_LIMIT_INFORMATION limits;
     ZeroMemory(&limits, sizeof(limits));
@@ -85,6 +98,7 @@ int main(void) {
     }
     DWORD exit_code = 1;
     GetExitCodeProcess(godot.hProcess, &exit_code);
+    say_if_crashed(exit_code);
     CloseHandle(job);  /* (ends whatever is left in it) */
     return (int)exit_code;
 }

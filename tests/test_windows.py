@@ -247,10 +247,14 @@ def test_the_guard_ships_built_with_its_entry_symbol():
     assert windows.pe_machine(windows.GUARD / "gdh_windows_guard.dll") == windows.AMD64
     assert windows.pe_machine(windows.LAUNCHER) == windows.AMD64
     assert b"gdh_windows_guard_init" in dll
+    # Its copy for export --smoke starts from DllMain, as Godot loads it in place of the tablet API.
+    assert windows.pe_machine(windows.GUARD / "wintab32.dll") == windows.AMD64
+    assert b"gdh_windows_guard_init" not in (windows.GUARD / "wintab32.dll").read_bytes()
     config = (windows.GUARD / "gdh_windows_guard.gdextension").read_text()
     assert 'entry_symbol = "gdh_windows_guard_init"' in config
     assert f'"res://{windows.GUARD_DIR}/gdh_windows_guard.dll"' in config
-    for source, built in (("gdh_windows_guard.c", "gdh_windows_guard.dll"), ("gdh_windows_launch.c", LAUNCHER.name)):
+    for source, built in (("gdh_windows_guard.c", "gdh_windows_guard.dll"), ("gdh_windows_guard.c", "wintab32.dll"),
+                          ("gdh_windows_launch.c", LAUNCHER.name)):
         assert (windows.GUARD / source).stat().st_mtime <= (windows.GUARD / built).stat().st_mtime, \
             f"{source} changed after {built} was built: run windows_guard/build.sh"
 
