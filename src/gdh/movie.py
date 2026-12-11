@@ -105,8 +105,6 @@ def sheet_from_video(video, frames, fps, out, work):
 
 # What in an input event names a place on the screen: a pointer move, a click or a touch at a pixel, or on a node.
 ON_SCREEN = ("mouse_motion", "position", "on", "touch", "touch_drag", "look")
-# A mouse button or a finger: what a click, a hold at a pixel, a touch or a drag presses and lets go.
-POINTER = ("mouse_button", "touch", "touch_drag")
 
 
 class StepParser(argparse.ArgumentParser):
@@ -148,15 +146,15 @@ def read_steps(texts):
                          f"step can't point at the screen (a click, a pointer move, a touch). Start with a step of "
                          f"frames alone, such as --step 1.")
     # A click by text or node is aimed at what the last frame drew. A live session holds the game between steps, so
-    # what the step before let go of has shown by then; a movie can't hold, so that needs a frame of its own.
+    # what the step before let go of as it ended (a hold, a tap or a click in a step of one frame) has reached the
+    # game and shown by then. A movie can't hold the game, so that takes a frame of its own.
     for before, step in zip(steps, steps[1:]):
-        let_go = any(event["at"] >= before["frames"] and any(key in event for key in POINTER)
-                     for event in before["events"])
+        let_go = any(event["at"] >= before["frames"] for event in before["events"])
         if let_go and any("on" in event for event in step["events"]):
-            raise MovieError(f"--step {before['step']!r}: its click or touch is let go as the step ends, so what that "
-                             f"opens isn't drawn yet when the next step ({step['step']!r}) is aimed at a text or a "
-                             f"node. A movie can't hold the game between steps as a live session does: give this "
-                             f"step 2 frames or more (a click is let go after 1), or put a --step 1 after it.")
+            raise MovieError(f"--step {before['step']!r}: its input is let go as the step ends, and the next step "
+                             f"({step['step']!r}) is aimed at a text or a node before that has shown on screen: a "
+                             f"movie can't hold the game between steps as a live session does. Put a --step 1 between "
+                             f"them.")
     return steps
 
 

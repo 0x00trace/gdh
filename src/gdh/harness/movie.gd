@@ -138,10 +138,18 @@ func _begin_step(frame: int) -> String:
 			return "The game has no input action named \"%s\". Its actions: %s. A key is key:NAME." % [spec.action,
 					", ".join(own.slice(0, 30).map(func(a: StringName) -> String: return str(a))) + " and Godot's ui_ ones"
 					if not own.is_empty() else "Godot's ui_ ones only"]
+	# What the steps before still have to send (a hold let go as its step ended) reaches the game with this step's
+	# first events, so the screen doesn't show it yet. A click can't be aimed at a text or a node then (gdh refuses
+	# the pair before it records: movie.py), and what takes a click at a pixel can't be read: reading it moves the
+	# pointer there, off a button that's still held down, which would then not fire.
+	var settled := not _timeline.has(frame)
+	if not settled and events.any(func(spec: Variant) -> bool: return spec is Dictionary and spec.has("on")):
+		return ("The step before is still letting go of its input as this one is aimed at a text or a node. Put a "
+				+ "step of one frame between them.")
 	var aimed: Variant = _input.aim(events)
 	if aimed is String:
 		return aimed
-	var clicked: Variant = _input.check_clicks(events, _notes)
+	var clicked: Variant = _input.check_clicks(events, _notes) if settled else []
 	if clicked is String:
 		return clicked
 	_input.sync_pointer()

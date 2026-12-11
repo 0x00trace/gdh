@@ -191,7 +191,7 @@ def test_steps_keep_their_frames_in_a_game_that_redraws_only_on_change(tmp_path)
 
 
 def test_steps_land_on_the_frames_a_live_session_gives_them(tmp_path):
-    lines = (["30"], ["30", "--hold", "ui_right"], ["10", "--click-text", "Play"], ["5", "--tap", "ui_right"])
+    lines = (["30"], ["30", "--hold", "ui_right"], ["10"], ["10", "--click-text", "Play"], ["5", "--tap", "ui_right"])
     steps(tmp_path / "movie", *[word for line in lines for word in ("--step", " ".join(line))])
     gdh("live", "start", "--project", TESTBED, "--scene", INPUT, "--session", SESSION, "--out", tmp_path / "live",
         "--resolution", "640x360")
@@ -201,8 +201,8 @@ def test_steps_land_on_the_frames_a_live_session_gives_them(tmp_path):
         live = gdh_json("live", "eval", "seen", "--session", SESSION)["result"]["value"]
     finally:
         gdh("live", "stop", "--session", SESSION)
-    assert held(live) == held(seen(tmp_path / "movie")) == [["down", 31], ["up", 61], ["play", 62], ["down", 71],
-                                                            ["up", 72]]
+    assert held(live) == held(seen(tmp_path / "movie")) == [["down", 31], ["up", 61], ["play", 72], ["down", 81],
+                                                            ["up", 82]]
 
 
 def test_the_movie_holds_what_the_input_did(tmp_path):
@@ -279,7 +279,7 @@ def test_a_click_by_text_after_a_click_that_ends_with_its_step_is_refused(tmp_pa
     # the next step would be aimed: a live session holds the game between steps and a movie can't.
     proc = steps(tmp_path, "--step", "1", "--step", "1 --click-text Play", "--step", "5 --click-text Start",
                  check=False)
-    assert proc.returncode == 1 and "'1 --click-text Play'" in proc.stderr and "2 frames" in proc.stderr
+    assert proc.returncode == 1 and "'1 --click-text Play'" in proc.stderr and "--step 1 between" in proc.stderr
     assert not (tmp_path / "godot.log").exists()  # refused before Godot starts
     # With the frame after it, the click before shows what the next one is aimed at, on a live session's frames.
     lines = (["1"], ["2", "--click-text", "Play"], ["5", "--click-text", "Start"])
@@ -311,3 +311,20 @@ def test_steps_that_did_not_begin_are_reported_so(tmp_path):
     report = json.loads((tmp_path / "report.json").read_text())
     assert [s["frame"] for s in report["steps"]] == [0, None, None]
     assert "1 of 3 steps" in proc.stdout and "frames 1 to 30" not in proc.stdout
+
+
+@pytest.mark.parametrize("before", ["1 --tap ui_accept", "30 --hold ui_right", "30 --left-hold 400,300"])
+def test_a_click_by_text_after_any_input_that_ends_with_its_step_is_refused(tmp_path, before):
+    # (Play has the focus, and a button fires as ui_accept is let go: Start shows as the tap's step ends.)
+    proc = steps(tmp_path, "--step", "1", "--step", before, "--step", "5 --click-text Start", check=False)
+    assert proc.returncode == 1 and repr(before) in proc.stderr and "--step 1 between" in proc.stderr
+    assert "2 frames" not in proc.stderr and not (tmp_path / "godot.log").exists()
+
+
+def test_a_click_at_a_pixel_is_not_said_to_miss_what_the_click_before_it_shows(tmp_path):
+    # Play's click is let go as its step ends, and shows Start, which the next step clicks at its pixel: what takes
+    # that click can't be read before Start is there, so the report leaves it out instead of naming no control.
+    steps(tmp_path, "--step", "1", "--step", "1 --click 160,240", "--step", "5 --click 160,320")
+    assert [e[0] for e in held(seen(tmp_path))] == ["play", "start"]
+    report = json.loads((tmp_path / "report.json").read_text())
+    assert "clicked" in report["steps"][1] and "clicked" not in report["steps"][2]

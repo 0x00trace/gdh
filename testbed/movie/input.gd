@@ -1,6 +1,6 @@
 extends Node2D
 ## gdh movie's input test scene: a lamp that lights, and a tone an octave higher, while ui_right is held; a Play
-## button, and a Start button that Play shows. Each frame the action went down or up on, and each frame after a press
+## button, which has the keyboard's focus, and a Start button that Play shows. Each frame the action went down or up on, and each frame after a press
 ## of a button, is printed ("input: down 31") and kept in `seen` ([[what, frame], ...]), so a test reads them from a
 ## movie's log or from a live session.
 ## With "--low-processor" after "--", the game redraws only when something changed, as an application does.
@@ -25,6 +25,7 @@ func _ready() -> void:
 		_played = true
 		start.visible = true)
 	start.pressed.connect(func() -> void: _started = true)
+	play.grab_focus()
 
 
 func _process(_delta: float) -> void:

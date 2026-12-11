@@ -125,7 +125,7 @@ gdh movie --project <dir> --out <dir>/captures/engine --step 120 --step "300 --h
 
 It writes `movie.mp4` (H.264 and AAC, every frame at a fixed rate with the audio), `sheet.png` and `report.json`. Read `sheet.png` first: it shows whether the clip shows what was wanted. A `covered` warning means a UI panel sat over the middle of the screen for most of the run. gdh refuses a project with an `override.cfg` of its own: tell the user rather than moving it.
 
-A movie plays input too, so never add a scene or script to the game just to drive it for a recording. Each `--step` is a number of frames with `gdh live step`'s input options, as one argument; the steps run one after another from the first frame, on the frames a live session's steps give, and without `--seconds` or `--frames` the movie is as long as they are. The first step can't click or point (nothing is drawn yet): start with `--step 1`, then `--step "2 --click-text Play"`. See `${CLAUDE_PLUGIN_ROOT}/docs/movie.md`.
+A movie plays input too, so never add a scene or script to the game just to drive it for a recording. Each `--step` is a number of frames with `gdh live step`'s input options, as one argument; the steps run one after another from the first frame, on the frames a live session's steps give, and without `--seconds` or `--frames` the movie is as long as they are. The first step can't click or point (nothing is drawn yet): start with `--step 1`, then `--step "2 --click-text Play"`. A click by text or node needs a `--step 1` before it when the step before ends by letting go (a `--hold`, a click of one frame): gdh says so. See `${CLAUDE_PLUGIN_ROOT}/docs/movie.md`.
 
 ## Measuring
 
