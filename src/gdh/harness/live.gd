@@ -11,6 +11,7 @@ const Bridge := preload("bridge.gd")
 const Common := preload("common.gd")
 const ErrorCollector := preload("errors.gd")
 const Frames := preload("frames.gd")
+const GameInput := preload("input.gd")
 const Audio := preload("audio.gd")
 
 
@@ -54,6 +55,12 @@ func _initialize() -> void:
 	audio.name = "GdhAudio"
 	bridge.listener = audio
 	root.add_child(audio, false, Node.INTERNAL_MODE_BACK)
+	# Last in the tree, so its _input sees each event first (input.gd).
+	var input := GameInput.new()
+	input.name = "GdhInput"
+	input.display = bridge.display
+	bridge.input = input
+	root.add_child(input, false, Node.INTERNAL_MODE_BACK)
 	if scene.is_empty() or change_scene_to_file(scene) != OK:
 		push_error("Can't load scene \"%s\"." % scene)
 		# The bridge waits for a current scene, so report the failure directly.
