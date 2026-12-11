@@ -15,6 +15,15 @@ func _init() -> void:
 	process_mode = PROCESS_MODE_ALWAYS  # (its _input runs while the game is paused too)
 
 
+## The first key these event specs name that isn't one ("" when each is): make() finds it only as its step begins, and
+## a movie checks its steps before it records.
+static func unknown_key(specs: Array) -> String:
+	for spec in specs:
+		if spec is Dictionary and spec.has("key") and OS.find_keycode_from_string(str(spec.key)) == KEY_NONE:
+			return str(spec.key)
+	return ""
+
+
 ## Sends a frame's events to the game, in order, with the display's pointer where they leave gdh's. They reach the
 ## game when Godot next reads its input: before the next frame, as a player's do.
 func send(events: Array) -> void:

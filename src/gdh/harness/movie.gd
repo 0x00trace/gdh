@@ -70,6 +70,12 @@ func _initialize() -> void:
 			_finish("Can't read the movie's steps in %s." % input_file, 3)
 			return
 		_steps = input.steps
+		for i in _steps.size():
+			var key := GameInput.unknown_key(_steps[i].get("events", []) if _steps[i] is Dictionary else [])
+			if not key.is_empty():
+				_finish(("step %d: no key is named \"%s\". key:NAME takes a Godot key name, such as key:Space, "
+						+ "key:Escape or key:ctrl+s.") % [i + 1, key], 3)
+				return
 		# Last in the tree, so its _input sees each event first (input.gd).
 		_input = GameInput.new()
 		_input.name = "GdhInput"
@@ -124,6 +130,14 @@ func _begin_step(frame: int) -> String:
 		return "Not a step: %s" % JSON.stringify(step)
 	var frames := maxi(int(step.get("frames", 1)), 0)
 	var events: Array = step.get("events", [])
+	# An action no game has would press nothing, and the movie would show a game left alone. (Checked as the step
+	# begins: a game can add its actions as it runs.)
+	for spec in events:
+		if spec is Dictionary and spec.has("action") and not InputMap.has_action(str(spec.action)):
+			var own := Array(InputMap.get_actions()).filter(func(a: StringName) -> bool: return not str(a).begins_with("ui_"))
+			return "The game has no input action named \"%s\". Its actions: %s. A key is key:NAME." % [spec.action,
+					", ".join(own.slice(0, 30).map(func(a: StringName) -> String: return str(a))) + " and Godot's ui_ ones"
+					if not own.is_empty() else "Godot's ui_ ones only"]
 	var aimed: Variant = _input.aim(events)
 	if aimed is String:
 		return aimed

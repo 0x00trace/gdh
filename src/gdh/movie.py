@@ -105,6 +105,8 @@ def sheet_from_video(video, frames, fps, out, work):
 
 # What in an input event names a place on the screen: a pointer move, a click or a touch at a pixel, or on a node.
 ON_SCREEN = ("mouse_motion", "position", "on", "touch", "touch_drag", "look")
+# A mouse button or a finger: what a click, a hold at a pixel, a touch or a drag presses and lets go.
+POINTER = ("mouse_button", "touch", "touch_drag")
 
 
 class StepParser(argparse.ArgumentParser):
@@ -145,6 +147,16 @@ def read_steps(texts):
         raise MovieError(f"--step {steps[0]['step']!r}: nothing is drawn before a movie's first frame, so its first "
                          f"step can't point at the screen (a click, a pointer move, a touch). Start with a step of "
                          f"frames alone, such as --step 1.")
+    # A click by text or node is aimed at what the last frame drew. A live session holds the game between steps, so
+    # what the step before let go of has shown by then; a movie can't hold, so that needs a frame of its own.
+    for before, step in zip(steps, steps[1:]):
+        let_go = any(event["at"] >= before["frames"] and any(key in event for key in POINTER)
+                     for event in before["events"])
+        if let_go and any("on" in event for event in step["events"]):
+            raise MovieError(f"--step {before['step']!r}: its click or touch is let go as the step ends, so what that "
+                             f"opens isn't drawn yet when the next step ({step['step']!r}) is aimed at a text or a "
+                             f"node. A movie can't hold the game between steps as a live session does: give this "
+                             f"step 2 frames or more (a click is let go after 1), or put a --step 1 after it.")
     return steps
 
 
@@ -280,13 +292,12 @@ def finish(args, out, work, avi, frames, code, result, applied, display_kind, re
         frames = int(result.get("frames") or 0)
     if raw["frames"] != frames:
         problems.append(f"Movie Maker recorded {raw['frames']} frames, not {frames}")
-    # Each step with the frame it started after, and what its clicks went to, for the steps that began.
-    stepped, start = [], 0
-    for i, step in enumerate(steps):
-        begun = result.get("steps", [])[i] if i < len(result.get("steps", [])) else {}
-        stepped.append({"step": step["step"], "frame": start, "frames": step["frames"],
-                        **{k: begun[k] for k in ("aimed", "clicked") if k in begun}})
-        start += step["frames"]
+    # Each step with the frame it started after (None for one the movie stopped before) and what its clicks went to.
+    begun = result.get("steps", [])
+    stepped = [{"step": step["step"], "frame": int(begun[i]["frame"]) if i < len(begun) else None,
+                "frames": step["frames"],
+                **{k: begun[i][k] for k in ("aimed", "clicked") if i < len(begun) and k in begun[i]}}
+               for i, step in enumerate(steps)]
     audio = audio_facts(avi)
     t1 = time.monotonic()
     mp4 = out / "movie.mp4"
@@ -339,7 +350,10 @@ def finish(args, out, work, avi, frames, code, result, applied, display_kind, re
         print(f"  sound: {heard['image']} (peak {heard['peak_db']:g} dBFS{clip}, {len(heard['silences'])} silences)")
     if stepped:
         from gdh.live import describe_match, describe_took
-        print(f"  input: {len(stepped)} steps over frames 1 to {start}")
+        if len(begun) < len(stepped):
+            print(f"  input: {len(begun)} of {len(stepped)} steps began: the movie stopped before the rest")
+        else:
+            print(f"  input: {len(stepped)} steps over frames 1 to {sum(step['frames'] for step in stepped)}")
         for i, step in enumerate(stepped):
             for target in step.get("aimed", []):
                 took = f", which passed it to {describe_took(target['took'])}" if "took" in target else ""

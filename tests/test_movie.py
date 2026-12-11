@@ -163,7 +163,7 @@ def seen(out):
 
 def held(events):
     """The frames the action went down and up on and Play was pressed on, of what the input scene saw."""
-    return [e for e in events if e[0] in ("down", "up", "play")]
+    return [e for e in events if e[0] in ("down", "up", "play", "start")]
 
 
 def test_steps_press_and_release_on_their_frames(tmp_path):
@@ -272,3 +272,42 @@ def test_a_click_on_a_text_nothing_shows_stops_the_movie_there(tmp_path):
     assert 5 <= video_facts(tmp_path / "movie.mp4")["frames"] <= 7  # the movie made so far is kept
     report = json.loads((tmp_path / "report.json").read_text())
     assert len(report["problems"]) == 1 and leftovers(tmp_path) == []
+
+
+def test_a_click_by_text_after_a_click_that_ends_with_its_step_is_refused(tmp_path):
+    # Play shows Start when it's let go. A click of one frame is let go as its step ends, so Start isn't drawn when
+    # the next step would be aimed: a live session holds the game between steps and a movie can't.
+    proc = steps(tmp_path, "--step", "1", "--step", "1 --click-text Play", "--step", "5 --click-text Start",
+                 check=False)
+    assert proc.returncode == 1 and "'1 --click-text Play'" in proc.stderr and "2 frames" in proc.stderr
+    assert not (tmp_path / "godot.log").exists()  # refused before Godot starts
+    # With the frame after it, the click before shows what the next one is aimed at, on a live session's frames.
+    lines = (["1"], ["2", "--click-text", "Play"], ["5", "--click-text", "Start"])
+    steps(tmp_path, *[word for line in lines for word in ("--step", " ".join(line))])
+    gdh("live", "start", "--project", TESTBED, "--scene", INPUT, "--session", SESSION, "--out", tmp_path / "live",
+        "--resolution", "640x360")
+    try:
+        for line in lines:
+            gdh("live", "step", *line, "--session", SESSION)
+        live = gdh_json("live", "eval", "seen", "--session", SESSION)["result"]["value"]
+    finally:
+        gdh("live", "stop", "--session", SESSION)
+    assert held(live) == held(seen(tmp_path)) == [["play", 3], ["start", 5]]
+
+
+def test_a_key_no_keyboard_has_is_refused_before_the_recording(tmp_path):
+    proc = steps(tmp_path, "--step", "20", "--step", "5 --hold key:nosuchkey", check=False)
+    assert proc.returncode == 1 and "nosuchkey" in proc.stderr and "step 2" in proc.stderr
+    assert not (tmp_path / "movie.mp4").exists()
+
+
+def test_an_action_the_game_does_not_have_stops_the_movie(tmp_path):
+    proc = steps(tmp_path, "--step", "5", "--step", "5 --hold no_such_action", "--step", "5", check=False)
+    assert proc.returncode == 1 and "no_such_action" in proc.stderr and "step 2" in proc.stderr
+
+
+def test_steps_that_did_not_begin_are_reported_so(tmp_path):
+    proc = steps(tmp_path, "--step", "5", "--step", "5 --click-text Nope", "--step", "20", check=False)
+    report = json.loads((tmp_path / "report.json").read_text())
+    assert [s["frame"] for s in report["steps"]] == [0, None, None]
+    assert "1 of 3 steps" in proc.stdout and "frames 1 to 30" not in proc.stdout
