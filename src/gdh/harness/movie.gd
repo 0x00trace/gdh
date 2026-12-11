@@ -3,11 +3,17 @@ extends SceneTree
 ## this loads the scene, lets it run an exact number of frames, and writes what it saw beside the movie.
 ##
 ## GDH_ARGS: --frames N, --started-file PATH (written once Godot has read the project's settings, so gdh can remove
-## the override.cfg it wrote), --result-file PATH, --scene res://x.tscn (default: the main scene).
+## the override.cfg it wrote), --result-file PATH, --scene res://x.tscn (default: the main scene), --input-file PATH
+## (the movie's steps of input, below) and --display (the display gdh started the game on).
+##
+## Input (gdh movie --step): the input file holds {"steps": [{"frames": N, "events": [...]}]}, each step's events as
+## bridge.gd's step takes them. The steps run one after another from the movie's first frame: a step that starts
+## once frame k is drawn sends an event with "at": j before frame k + j + 1, the frames a live session's steps give.
 
 const Common := preload("common.gd")
 const Covered := preload("covered.gd")
 const ErrorCollector := preload("errors.gd")
+const GameInput := preload("input.gd")
 
 # About this many samples of what covers the screen over a run.
 const COVER_SAMPLES := 48
@@ -20,6 +26,17 @@ var _every := 1
 var _samples := []
 var _window := []
 var _done := false
+var _input: GameInput
+var _steps := []
+## The step to start next, and the frame it starts after: the one the step before it ends with.
+var _next_step := 0
+var _step_start := 0
+## {frame: [InputEvent]}: what to send once that frame is drawn, so it reaches the game before the next.
+var _timeline := {}
+var _sent := -1
+var _begun := []
+var _notes := []
+var _input_error := {}
 
 
 func _initialize() -> void:
@@ -46,6 +63,22 @@ func _initialize() -> void:
 	var node := packed.instantiate()
 	root.add_child(node)
 	current_scene = node
+	var input_file: String = _args.get("input-file", "")
+	if not input_file.is_empty():
+		var input: Variant = JSON.parse_string(FileAccess.get_file_as_string(input_file))
+		if not (input is Dictionary and input.get("steps") is Array):
+			_finish("Can't read the movie's steps in %s." % input_file, 3)
+			return
+		_steps = input.steps
+		# Last in the tree, so its _input sees each event first (input.gd).
+		_input = GameInput.new()
+		_input.name = "GdhInput"
+		_input.display = _args.get("display", "")
+		root.add_child(_input, false, Node.INTERNAL_MODE_BACK)
+		RenderingServer.frame_post_draw.connect(_after_draw)
+		# The first step starts once the tree is set up, which it isn't yet: the node's _ready comes after the scene's,
+		# and before Godot first reads its input, so its events reach the game before the first frame.
+		_input.ready.connect(_send_input.bind(0), CONNECT_ONE_SHOT)
 	process_frame.connect(_on_frame)
 
 
@@ -59,6 +92,59 @@ func _on_frame() -> void:
 	if _frames >= _target:
 		process_frame.disconnect(_on_frame)
 		_finish("", 0)
+
+
+func _after_draw() -> void:
+	_send_input(_frames)
+
+
+## Frame `frame` is drawn (0: none yet, the scene is loaded): starts the step that begins here, and sends what's due
+## before the next frame. Godot reads its input before each frame, so that's when the game gets it, as a player's.
+func _send_input(frame: int) -> void:
+	if _done or frame <= _sent or not _input_error.is_empty():
+		return
+	_sent = frame
+	while _next_step < _steps.size() and frame >= _step_start:
+		var error := _begin_step(frame)
+		if not error.is_empty():
+			# The movie stops with the next frame, and keeps what it has: the frames show why the step failed.
+			_input_error = {"step": _next_step, "frame": frame, "message": error}
+			_target = _frames + 1
+			return
+	if _timeline.has(frame):
+		_input.send(_timeline[frame])
+		_timeline.erase(frame)
+
+
+## Makes the next step's events, as bridge.gd's step does before its first frame: a click aimed at a node or a text
+## finds where it shows now. Returns an error, or "".
+func _begin_step(frame: int) -> String:
+	var step: Variant = _steps[_next_step]
+	if not (step is Dictionary and step.get("events", []) is Array):
+		return "Not a step: %s" % JSON.stringify(step)
+	var frames := maxi(int(step.get("frames", 1)), 0)
+	var events: Array = step.get("events", [])
+	var aimed: Variant = _input.aim(events)
+	if aimed is String:
+		return aimed
+	var clicked: Variant = _input.check_clicks(events, _notes)
+	if clicked is String:
+		return clicked
+	_input.sync_pointer()
+	for spec in events:
+		var event := _input.make(spec)
+		if event == null:
+			return "Bad input event: %s" % JSON.stringify(spec)
+		_timeline.get_or_add(frame + clampi(int(spec.get("at", 0)), 0, frames), []).append(event)
+	var begun := {"frame": frame, "frames": frames}
+	if not aimed.is_empty():
+		begun.aimed = aimed
+	if not clicked.is_empty():
+		begun.clicked = clicked
+	_begun.append(begun)
+	_next_step += 1
+	_step_start = frame + frames
+	return ""
 
 
 ## The game quit by itself before the frames asked for: say so, and how far it got.
@@ -79,6 +165,9 @@ func _finish(error: String, code: int, quit_early := false) -> void:
 		"adapter": RenderingServer.get_video_adapter_name(),
 		"cover_samples": _samples,
 		"errors": _errors.all(),
+		"steps": _begun,
+		"input_error": _input_error,
+		"notes": _notes,
 	})
 	if not quit_early:
 		quit(code)
