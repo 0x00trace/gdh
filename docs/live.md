@@ -321,6 +321,8 @@ gdh runs Godot with the Dummy audio driver, which mixes the game's audio as a so
 
 The driver mixes a block of 4096 samples at a time (93 ms at 44.1 kHz) by the clock on the wall, not game time. A step that runs faster than real time mixes less sound than the game time it covers: 120 frames, two seconds of game time, can run in 80 ms and mix one block, so a player's position reads about a tenth of a second in. A step shorter than a block may mix none, and then the levels aren't measured; step longer to read them. Held, the game's players pause with it, so the levels are taken only from blocks mixed while the game ran.
 
+For sound lined up with the game's frames (how a pitch or a level answers input, where it clips), record a movie: `gdh movie --step` plays steps of input while Movie Maker records the audio frame for frame ([movie.md](movie.md#input)).
+
 ## A debug autoload
 
 `eval` reaches whatever the game exposes, so a game that is more than a scene or two is quicker to check with an autoload made for it: a node whose methods return the state you check, as dictionaries and arrays, and take the game straight to a state. `eval` and `--until` call it, a `--recipe` starts from it, and a scenario's checks read it. It's also the only way `eval` sees C# objects.

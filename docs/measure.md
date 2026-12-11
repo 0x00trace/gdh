@@ -130,7 +130,7 @@ gdh measure audio sfx/explosion.wav --fps 60 --fail       # exit 1 if it clips
   silent from 0.6 s to 1.4 s (frames 36 to 84)
 ```
 
-A movie gdh recorded lines its sound up with its frames exactly, so the frame marks match the video's frames. A live session's sound doesn't: gdh runs games on Godot's dummy audio driver, which mixes in real time while a step runs faster than that. Record a movie for the sound, and use `gdh live soundsync` ([feel.md](feel.md#sound-in-sync-soundsync)) for when sounds start, which is game time. `--fail` exits 1 when it clips.
+A movie gdh recorded lines its sound up with its frames exactly, so the frame marks match the video's frames. A live session's sound doesn't: gdh runs games on Godot's dummy audio driver, which mixes in real time while a step runs faster than that. Record a movie for the sound (`gdh movie --step` sends it input as it records, [movie.md](movie.md#input)), and use `gdh live soundsync` ([feel.md](feel.md#sound-in-sync-soundsync)) for when sounds start, which is game time. `--fail` exits 1 when it clips.
 
 ## Script time: `gdh live profile`
 

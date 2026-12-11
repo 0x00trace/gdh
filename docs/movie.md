@@ -5,6 +5,7 @@
 ```sh
 gdh movie --project path/to/game --out captures/trailer --seconds 20 --resolution 3840x2160
 gdh movie --project path/to/game --scene res://levels/level_1.tscn --out captures/l1 --frames 600 --fps 30 -- --demo
+gdh movie --project path/to/game --out captures/engine --step 120 --step "300 --hold throttle"   # with input
 ```
 
 The output directory gets:
@@ -14,7 +15,7 @@ The output directory gets:
 | `movie.mp4` | H.264 (yuv420p, `+faststart`) with AAC audio, at `--resolution` and `--fps` |
 | `sheet.png` | A contact sheet: 16 frames spread evenly over the movie, each labeled with its frame and time ([below](#the-contact-sheet)) |
 | `audio.png` | The sound's waveform and spectrogram, its time axis in seconds and frames, clipping in red and silences shaded, when the movie has sound ([below](#the-sound)) |
-| `report.json` | Frames, fps, size, the window's size, the audio (codec, rate, channels, peak, whether it's silent), timings, engine errors, resources that failed to load, `findings` (panels that covered the screen) and `problems` |
+| `report.json` | Frames, fps, size, the window's size, the audio (codec, rate, channels, peak, whether it's silent), timings, the `steps` of input, engine errors, resources that failed to load, `findings` (panels that covered the screen) and `problems` |
 | `crops/` | A crop for each finding, from the movie's middle frame |
 | `godot.log`, `display.log` | The engine's and the display's output |
 | `movie.avi` | Movie Maker's own recording, with `--keep-avi` only |
@@ -26,6 +27,29 @@ The output directory gets:
 - ffmpeg encodes the AVI to H.264 at `--crf` 18 (lower is better and larger), `-preset medium`, yuv420p so every player takes it (so the width and height must be even), and AAC at 192 kb/s, with the index at the front of the file (`+faststart`) so it starts playing before it has downloaded.
 - gdh checks what it made: the AVI's size and frame count against what was asked, the MP4's against the AVI's, the game's window size, and that Movie Maker's quality setting took. Anything off is printed and kept in `report.json` under `problems`, and gdh exits 1.
 - The AVI is large (MJPEG at quality 1.0), so it's written to a temporary directory inside the output directory, on the output's disk rather than a RAM-backed `/tmp`, with a `.gdignore` so Godot never scans it, and removed after encoding. It never goes into the project.
+
+## Input
+
+A movie records what the game does by itself unless it's given input. `--step` gives it some: each one is a step of frames with `gdh live step`'s input options ([live.md](live.md)), written as one argument:
+
+```sh
+gdh movie --project game --out captures/engine --step 120 --step "300 --hold throttle"
+gdh movie --project game --out captures/level --step 1 --step "2 --click-text Play" --seconds 20
+```
+
+The first idles for 120 frames and then holds the `throttle` action for 300. The second clicks Play on the menu and records 20 seconds.
+
+- **The steps run one after another from the movie's first frame**, and the game then runs on to the movie's end. Without `--seconds` or `--frames` the movie is as long as its steps. A movie shorter than its steps is refused.
+- **Input lands on the frames a live session's steps give.** A step's input reaches the game before the step's first frame, and a `--hold` is let go after its last: with `--step 30 --step "30 --hold ui_right"`, the game sees the action pressed on frames 31 to 60. So a playthrough worked out with `gdh live step`, or the step lines of a scenario, can be recorded as they are (a leading `step` is dropped).
+- **A step takes the input options only**: `--press`, `--release`, `--hold`, `--tap`, `--type`, the clicks (by pixel, `--click-text`, `--click-node`), `--move`, `--wheel`, `--mod`, `--axis`, the touches and `--look`. Waiting for something (`--until`), traces and shots need a live session.
+- **The first step can't point at the screen** (a click, a pointer move, a touch): nothing is drawn before a movie's first frame, so nothing is anywhere yet. Start with a step of frames alone, such as `--step 1`. Keys, actions and the gamepad work from the first frame.
+- **A step that can't start stops the movie there**: a `--click-text` nothing shows, or a click something else would take. gdh keeps the movie recorded so far, whose last frames show what was on screen instead, names the step and its frame, and exits 1.
+
+The steps go to the harness in a file beside the AVI, in the output directory. Nothing is added to the project: there's no need for a scene or a script in the game that plays the input.
+
+This is how to hear what input does to a sound. A live session's audio isn't lined up with its frames ([measure.md](measure.md#sound-gdh-measure-audio)), and a movie's is, so `audio.png` of the first example shows the engine's pitch rise from frame 121, and whether it clips at full throttle.
+
+`report.json` lists the steps under `steps`: each with its text, the frame it started after (`frame`, 0 for the first), its `frames`, and what a click by text or node was aimed at (`aimed`) or a click at a pixel went to (`clicked`).
 
 ## The size: override.cfg
 
@@ -87,7 +111,8 @@ Its blind spots: a panel drawn without any of these nodes (`_draw` on a plain `C
 
 | Option | Default | Meaning |
 |---|---|---|
-| `--seconds S` or `--frames N` | required | How long to record: game seconds, or frames |
+| `--seconds S` or `--frames N` | the steps' total | How long to record: game seconds, or frames. One of them, or a `--step` |
+| `--step 'N [INPUT]'` | none | A step of input: N frames with `gdh live step`'s input options, as one argument; repeatable ([above](#input)) |
 | `--fps` | `60` | Frames a second, fixed |
 | `--resolution` | `1920x1080` | The movie's size and the window's; even numbers |
 | `--scene` | the main scene | Scene to record |
@@ -109,3 +134,12 @@ Arguments after `--` go to the game. A movie needs `ffmpeg` and `ffprobe` on `PA
 - odd sizes refused
 - a dialog and a popup over the middle flagged, a HUD and a dialog up for only the last quarter of the run not flagged
 - `live record`'s `covered` finding and sheet, and `gdh measure sheet` from a video
+
+and `testbed/movie/input.tscn` (a lamp that lights and a tone an octave higher while `ui_right` is held, and a Play button) with `--step`:
+
+- the action pressed on the step's frames and no other, from the first frame too, and in a game that redraws only on change
+- the same frames as the same steps in a live session, for a hold, a tap and a click by text
+- the lamp lit in the movie's 31st frame and not its 30th, and the tone at 440 Hz, 880 Hz and 440 Hz again in the movie's sound
+- the movie as long as its steps, or as `--frames` says, and refused when shorter than them
+- a step that isn't one refused before Godot starts, and a first step that points at the screen
+- a click by text, and one on a text nothing shows stopping the movie there with what it recorded

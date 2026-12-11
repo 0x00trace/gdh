@@ -77,6 +77,7 @@ Check that `gdh guide` works. If it doesn't, or a command or option this skill n
 | An exported build, a launcher, anything where `OS.has_feature("editor")` matters | `gdh live start --binary PATH`; `gdh export --smoke` |
 | What the editor shows the user: each scene you made or changed, tool scripts, `@tool` previews | `gdh editor` |
 | Footage: a clip, a trailer shot, a video of a bug | `gdh movie` (its `audio.png` shows the sound: waveform, spectrogram, clipping, frame by frame) |
+| What input does to a sound: an engine's pitch, clipping at full volume | `gdh movie --step ...`: a movie's sound is lined up with its frames, a live session's isn't |
 | Logic with no picture to check: rules, save data, maths | `gdh test` (GUT, gdUnit4, or gdh's own runner; the `godot-gdscript` skill has a test file's shape) |
 | A multiplayer game: a server beside it, several players, lag, drops and reconnects | `gdh live start --companion`, `--instances N` and `--net NAME`, then `gdh live net` (`${CLAUDE_PLUGIN_ROOT}/docs/live.md`: Companions, Several instances, A worse network) |
 | Where the game breaks over a long run: stuck spots, soft locks, holes, leaving the level | `gdh live explore N --node PATH` (at random, or `--goal X,Y`): each problem a replayable scenario, and a heat map (`${CLAUDE_PLUGIN_ROOT}/docs/explore.md`) |
@@ -119,9 +120,12 @@ gdh live probes --session <name>
 
 ```sh
 gdh movie --project <dir> --out <dir>/captures/clip --seconds 10 --resolution 3840x2160 [--scene res://...] [-- game args]
+gdh movie --project <dir> --out <dir>/captures/engine --step 120 --step "300 --hold throttle"
 ```
 
-It writes `movie.mp4` (H.264 and AAC, every frame at a fixed rate with the audio), `sheet.png` and `report.json`. Read `sheet.png` first: it shows whether the clip shows what was wanted. A `covered` warning means a UI panel sat over the middle of the screen for most of the run. gdh refuses a project with an `override.cfg` of its own: tell the user rather than moving it. See `${CLAUDE_PLUGIN_ROOT}/docs/movie.md`.
+It writes `movie.mp4` (H.264 and AAC, every frame at a fixed rate with the audio), `sheet.png` and `report.json`. Read `sheet.png` first: it shows whether the clip shows what was wanted. A `covered` warning means a UI panel sat over the middle of the screen for most of the run. gdh refuses a project with an `override.cfg` of its own: tell the user rather than moving it.
+
+A movie plays input too, so never add a scene or script to the game just to drive it for a recording. Each `--step` is a number of frames with `gdh live step`'s input options, as one argument; the steps run one after another from the first frame, on the frames a live session's steps give, and without `--seconds` or `--frames` the movie is as long as they are. The first step can't click or point (nothing is drawn yet): start with `--step 1`, then `--step "2 --click-text Play"`. See `${CLAUDE_PLUGIN_ROOT}/docs/movie.md`.
 
 ## Measuring
 

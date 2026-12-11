@@ -1,4 +1,5 @@
 """gdh guide, and every gdh example in the docs against the CLI: each --flag must be one the command takes."""
+import argparse
 import json
 import re
 import subprocess
@@ -53,6 +54,10 @@ def test_version_is_the_packages_and_the_plugins():
 def test_every_documented_flag_is_one_the_command_takes():
     options = command_options(build_parser())
     from gdh.guide import GUIDE
+    from gdh.live import add_input_options
+    step = argparse.ArgumentParser()
+    add_input_options(step)
+    step_input = {s for a in step._actions for s in a.option_strings}
     examples = [*doc_examples(), *(("guide", line.strip()) for line in GUIDE.splitlines()
                                    if line.strip().startswith("gdh "))]
     wrong = []
@@ -68,6 +73,13 @@ def test_every_documented_flag_is_one_the_command_takes():
                 break
         if not path:
             continue
+        if path == ("movie",):
+            # A movie's --step holds a step's input options, quoted as one argument.
+            for _, inside in re.findall(r"--step (['\"])(.*?)\1", example):
+                for flag in re.findall(r"(?<![\w-])(--[a-z][a-z0-9-]*)", inside):
+                    if flag not in step_input:
+                        wrong.append(f"{getattr(f, 'name', f)}: gdh movie --step takes no {flag}: {example}")
+            example = re.sub(r"--step (['\"]).*?\1", "--step", example)
         for flag in re.findall(r"(?<![\w-])(--[a-z][a-z0-9-]*)", example):
             if flag not in options[path]:
                 wrong.append(f"{getattr(f, 'name', f)}: gdh {' '.join(path)} takes no {flag}: {example}")
