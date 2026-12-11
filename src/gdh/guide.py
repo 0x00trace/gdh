@@ -54,8 +54,8 @@ FEEL
 MEASURE
   gdh live bench 600 --budget-p99 8.3 --session S            frame times; exit 1 over budget
   gdh live profile 600 --session S                           (start --profiler) which script functions took it
-  gdh live monitors --leak --session S                       nodes, orphans, memory growing
-  gdh live audio --session S                                 bus peaks, what played; measure audio: waveform
+  gdh live monitors --leak --session S; gdh live audio --session S   nodes, orphans, memory growing; bus peaks
+  gdh movie --project P --out D --step 120 --step "300 --hold A"     video; frame-exact sound: audio.png (measure audio)
   gdh live record 90 --out D --session S; gdh measure flicker|shimmer|black|changes|popin D
 
 BUILDS AND THE EDITOR

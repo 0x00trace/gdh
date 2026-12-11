@@ -1,0 +1,69 @@
+extends Node2D
+## gdh movie's input test scene: a lamp that lights, and a tone an octave higher, while ui_right is held; a Play
+## button, which has the keyboard's focus, and a Start button that Play shows. Each frame the action went down or up on, and each frame after a press
+## of a button, is printed ("input: down 31") and kept in `seen` ([[what, frame], ...]), so a test reads them from a
+## movie's log or from a live session.
+## With "--low-processor" after "--", the game redraws only when something changed, as an application does.
+
+var frame := 0
+var seen := []
+var _down := false
+var _played := false
+var _started := false
+
+@onready var lamp: Polygon2D = $Lamp
+@onready var tone: AudioStreamPlayer = $Tone
+@onready var play: Button = $Play
+@onready var start: Button = $Start
+
+
+func _ready() -> void:
+	tone.stream = _sine(440.0)
+	tone.play()
+	OS.low_processor_usage_mode = "--low-processor" in OS.get_cmdline_user_args()
+	play.pressed.connect(func() -> void:
+		_played = true
+		start.visible = true)
+	start.pressed.connect(func() -> void: _started = true)
+	play.grab_focus()
+
+
+func _process(_delta: float) -> void:
+	frame += 1
+	var down := Input.is_action_pressed("ui_right")
+	if down != _down:
+		_down = down
+		_note("down" if down else "up")
+	if Input.is_action_just_pressed("ui_right"):
+		_note("just_pressed")
+	if Input.is_action_just_released("ui_right"):
+		_note("just_released")
+	if _played:
+		_played = false
+		_note("play")
+	if _started:
+		_started = false
+		_note("start")
+	lamp.color = Color(0.2, 1.0, 0.3) if down else Color(0.15, 0.15, 0.2)
+	tone.pitch_scale = 2.0 if down else 1.0
+
+
+func _note(what: String) -> void:
+	seen.append([what, frame])
+	print("input: %s %d" % [what, frame])
+
+
+## A second of a sine at `hz`, looping, as 16-bit PCM at 44.1 kHz.
+func _sine(hz: float) -> AudioStreamWAV:
+	var rate := 44100
+	var data := PackedByteArray()
+	data.resize(rate * 2)
+	for i in rate:
+		data.encode_s16(i * 2, int(sin(TAU * hz * i / rate) * 12000))
+	var wav := AudioStreamWAV.new()
+	wav.format = AudioStreamWAV.FORMAT_16_BITS
+	wav.mix_rate = rate
+	wav.data = data
+	wav.loop_mode = AudioStreamWAV.LOOP_FORWARD
+	wav.loop_end = rate
+	return wav

@@ -22,6 +22,7 @@ const Common := preload("common.gd")
 const Covered := preload("covered.gd")
 const ErrorCollector := preload("errors.gd")
 const Expressions := preload("expressions.gd")
+const GameInput := preload("input.gd")
 const Probes := preload("probes.gd")
 const Reload := preload("reload.gd")
 const Screen := preload("screen.gd")
@@ -52,6 +53,7 @@ var ticks_per_second := 60
 var display := ""
 ## The window size gdh asked for (--resolution), or zero: a step notes once if the game's window isn't that size.
 var resolution := Vector2i.ZERO
+var input: GameInput  # input.gd: makes a step's events and follows the pointer
 var recorder: Node  # frames.gd: each game frame's render times
 var listener: Node  # audio.gd: the buses' levels and the players over the last step
 
@@ -333,10 +335,10 @@ func _set_held(held: bool) -> void:
 ## arrives, so _input, is_action_just_pressed and is_action_pressed all see them.
 ## A step of 0 frames runs none: its events go to the game, and it stays held.
 func _cmd_step(args: Dictionary) -> Dictionary:
-	var aimed: Variant = _aim_events(args.get("events", []))
+	var aimed: Variant = input.aim(args.get("events", []))
 	if aimed is String:
 		return {"error": aimed}
-	var clicked: Variant = _check_clicks(args.get("events", []))
+	var clicked: Variant = input.check_clicks(args.get("events", []), _notes)
 	if clicked is String:
 		return {"error": clicked}
 	var frames := maxi(int(args.get("frames", 1)), 0)
@@ -344,9 +346,9 @@ func _cmd_step(args: Dictionary) -> Dictionary:
 	var cover_every := int(args.get("cover_every", 0))
 	var cover_samples := []
 	var timeline := {}
-	_sync_pointer()
+	input.sync_pointer()
 	for spec in args.get("events", []):
-		var event := _make_input(spec)
+		var event := input.make(spec)
 		if event == null:
 			return {"error": "Bad input event: %s" % JSON.stringify(spec)}
 		timeline.get_or_add(clampi(int(spec.get("at", 0)), 0, frames), []).append(event)
@@ -386,9 +388,7 @@ func _cmd_step(args: Dictionary) -> Dictionary:
 	var shot_frames := []
 	var started_sounds := []
 	for i in frames + 1:
-		_warp_pointer(timeline.get(i, []))
-		for event in timeline.get(i, []):
-			Input.parse_input_event(event)
+		input.send(timeline.get(i, []))
 		if i == frames:
 			# The step's last events (a --hold's release) go to the game now, while it still runs. Held, a paused
 			# node never sees them, so a game that tracks its keys by their events would keep them down.
@@ -676,79 +676,6 @@ func _cmd_pick(args: Dictionary) -> Dictionary:
 	return {"points": Pick.at(get_tree(), points), "image_size": Common.image_size(get_tree())}
 
 
-## Events aimed at a node: "on": {"node": PATH} or {"text": TEXT} puts a mouse event at the centre of the part of it
-## that shows, worked out once before the step's first frame. Returns [{path, class, text?, at}], one for each
-## target, or an error naming the candidates.
-func _aim_events(events: Array) -> Variant:
-	var aimed := {}
-	for spec in events:
-		if not (spec is Dictionary and spec.has("on")):
-			continue
-		var key := JSON.stringify(spec.on)
-		if not aimed.has(key):
-			var target: Dictionary = Screen.aim(get_tree(), spec.on if spec.on is Dictionary else {})
-			if target.has("error"):
-				return target.error
-			aimed[key] = target
-		if spec.has("mouse_motion"):
-			spec.mouse_motion = aimed[key].at
-		else:
-			spec.position = aimed[key].at
-			spec.aimed = aimed[key]
-		spec.erase("on")
-	return aimed.values()
-
-
-## Before the step's first frame: what takes each click that starts it, as Godot picks it (Screen.taker_at). A click
-## aimed at a node that something else takes fails the step, naming what took it; for a node that isn't a Control
-## (a click into the world), a control that keeps the click from the game's _unhandled_input is a note. Its aimed
-## entry gets "took" when something other than the node took it. Returns [{at, took}] for the clicks at a pixel, or
-## an error.
-func _check_clicks(events: Array) -> Variant:
-	var tree := get_tree()
-	var clicked := []
-	var done := {}
-	for spec in events:
-		if not (spec is Dictionary and spec.has("mouse_button") and spec.get("pressed", false) and spec.has("position")
-				and int(spec.get("at", 0)) == 0):
-			continue
-		var key := JSON.stringify(spec.position)
-		if done.has(key):
-			continue
-		done[key] = true
-		var taker := Screen.taker_at(tree, Vector2(spec.position[0], spec.position[1]))
-		if not spec.has("aimed"):
-			clicked.append({"at": spec.position, "took": Screen.took(tree, taker) if taker != null else null})
-			continue
-		var entry: Dictionary = spec.aimed
-		var target := Screen.node_at(tree, entry.path)
-		if taker != null and taker != target:
-			entry.took = Screen.took(tree, taker)
-		var why := Screen.blocked(tree, target, taker)
-		if why.is_empty():
-			continue
-		if not (target is Control):
-			_notes.append("The click on %s (%s) at %s: %s." % [entry.path, entry["class"], _xy(entry.at), why])
-			continue
-		_hover_back()
-		return ("%s (%s) can't be clicked at %s: %s. Hide that or set its mouse_filter to Ignore, or click there "
-				+ "anyway with --click %s.") % [entry.path, entry["class"], _xy(entry.at), why, _xy(entry.at)]
-	return clicked
-
-
-static func _xy(at: Array) -> String:
-	return ",".join(at.map(func(v: float) -> String: return str(roundi(v)) if is_equal_approx(v, roundf(v)) else "%.1f" % v))
-
-
-## Puts the controls' hover back where gdh's pointer is, after a click that won't happen moved it (Screen.taker_at).
-func _hover_back() -> void:
-	_sync_pointer()
-	var motion := InputEventMouseMotion.new()
-	motion.position = _mouse_at
-	motion.global_position = _mouse_at
-	get_tree().root.push_input(motion)
-
-
 ## Evaluates a Godot Expression with the current scene as base. Inputs: tree,
 ## scene, root, each autoload by name, the engine's singletons (OS, Engine,
 ## Input, Time, RenderingServer...) and the GDScript global classes it names, as in GDScript. A bare load, preload,
@@ -949,211 +876,6 @@ func _describe(node: Node, scene: Node, depth: int, budget: Array, visible_only 
 			break
 		d.children.append(_describe(child, scene, depth - 1, budget, visible_only))
 	return d
-
-
-## Where the injected pointer is (window coordinates) and which buttons it holds: a motion carries how far it moved
-## and the buttons down, as a real one does, so a drag or a point-while-held reaches the game the way a player's does.
-var _mouse_at := Vector2.ZERO
-var _mouse_mask := 0
-
-
-func _make_event(spec: Dictionary) -> InputEvent:
-	var pressed: bool = spec.get("pressed", true)
-	if spec.has("action"):
-		var e := InputEventAction.new()
-		e.action = spec.action
-		e.pressed = pressed
-		e.strength = float(spec.get("strength", 1.0)) if pressed else 0.0
-		return e
-	if spec.has("text"):
-		# A typed character: the key it's on (when it has one) and the character itself, with Shift for a capital,
-		# so a LineEdit or TextEdit takes it as a keyboard's typing.
-		var ch: String = spec.text
-		var e := InputEventKey.new()
-		var key := OS.find_keycode_from_string(ch.to_upper()) if ch != " " else KEY_SPACE
-		e.keycode = key
-		e.physical_keycode = key
-		e.unicode = ch.unicode_at(0)
-		e.shift_pressed = ch != ch.to_lower()
-		e.pressed = pressed
-		return e
-	if spec.has("key"):
-		var code := OS.find_keycode_from_string(spec.key)
-		if code == KEY_NONE:
-			return null
-		var e := InputEventKey.new()
-		e.keycode = code
-		e.physical_keycode = code
-		e.pressed = pressed
-		return e
-	if spec.has("mouse_button"):
-		var e := InputEventMouseButton.new()
-		e.button_index = int(spec.mouse_button)
-		# Without a position, the button goes where the pointer is.
-		e.position = Common.shot_to_window(get_tree(), Vector2(spec.position[0], spec.position[1])) if spec.has("position") else _mouse_at
-		e.global_position = e.position
-		e.pressed = pressed
-		var bit := 1 << (e.button_index - 1)
-		_mouse_mask = (_mouse_mask | bit) if pressed else (_mouse_mask & ~bit)
-		e.button_mask = _mouse_mask
-		_mouse_at = e.position
-		return e
-	if spec.has("mouse_motion"):
-		var e := InputEventMouseMotion.new()
-		e.position = Common.shot_to_window(get_tree(), Vector2(spec.mouse_motion[0], spec.mouse_motion[1]))
-		e.global_position = e.position
-		e.relative = e.position - _mouse_at
-		e.screen_relative = e.relative
-		e.button_mask = _mouse_mask
-		_mouse_at = e.position
-		return e
-	return null
-
-
-## Where each finger on the touchscreen is, by index: a drag carries how far it moved.
-var _touches := {}
-## Where the display's own pointer was (screen coordinates) when gdh last looked or moved it.
-var _pointer_seen := Vector2i(-1, -1)
-## While gdh takes the motion event X sends for its warp (_warp_pointer), _input drops it.
-var _taking_echo := false
-var _echoes := 0
-
-const MODIFIERS := {"ctrl": KEY_MASK_CTRL, "shift": KEY_MASK_SHIFT, "alt": KEY_MASK_ALT, "meta": KEY_MASK_META}
-
-
-## A step's input event: one of _make_event's, a gamepad's, a touch or a mouse-look, holding the modifiers its
-## "mods" names (ctrl, shift, alt, meta). A key can name its modifiers too: "ctrl+s".
-func _make_input(spec: Dictionary) -> InputEvent:
-	var event := _make_event(spec)
-	if event == null:
-		event = _make_device_event(spec)
-	var key := event as InputEventKey
-	if key:
-		var mask: int = key.keycode & KEY_MODIFIER_MASK
-		key.keycode = (key.keycode & KEY_CODE_MASK) as Key
-		key.physical_keycode = (key.physical_keycode & KEY_CODE_MASK) as Key
-		for mod in MODIFIERS:
-			if mask & MODIFIERS[mod]:
-				key.set(mod + "_pressed", true)
-	for mod in spec.get("mods", []):
-		if not (event is InputEventWithModifiers) or not MODIFIERS.has(mod):
-			return null
-		event.set(mod + "_pressed", true)
-	return event
-
-
-func _make_device_event(spec: Dictionary) -> InputEvent:
-	var pressed: bool = spec.get("pressed", true)
-	if spec.has("joy_button"):
-		var e := InputEventJoypadButton.new()
-		e.device = int(spec.get("device", 0))
-		e.button_index = int(spec.joy_button) as JoyButton
-		e.pressed = pressed
-		return e
-	if spec.has("joy_axis"):
-		var e := InputEventJoypadMotion.new()
-		e.device = int(spec.get("device", 0))
-		e.axis = int(spec.joy_axis) as JoyAxis
-		e.axis_value = clampf(float(spec.get("value", 0.0)), -1.0, 1.0)
-		return e
-	if spec.has("touch"):
-		var e := InputEventScreenTouch.new()
-		e.index = int(spec.get("index", 0))
-		e.position = Common.shot_to_window(get_tree(), Vector2(spec.touch[0], spec.touch[1]))
-		e.pressed = pressed
-		if pressed:
-			_touches[e.index] = e.position
-		else:
-			_touches.erase(e.index)
-		_follow_finger(e.index, e.position)
-		return e
-	if spec.has("touch_drag"):
-		# Input works out the drag's velocity itself.
-		var e := InputEventScreenDrag.new()
-		e.index = int(spec.get("index", 0))
-		e.position = Common.shot_to_window(get_tree(), Vector2(spec.touch_drag[0], spec.touch_drag[1]))
-		e.relative = e.position - _touches.get(e.index, e.position)
-		e.screen_relative = e.relative
-		_touches[e.index] = e.position
-		_follow_finger(e.index, e.position)
-		return e
-	if spec.has("look"):
-		# Relative motion, as a mouse moved by hand. A captured mouse stays at the window's centre, as X keeps it.
-		var e := InputEventMouseMotion.new()
-		var tree := get_tree()
-		var to := Common.shot_to_window(tree, Vector2(spec.look[0], spec.look[1]))
-		e.relative = to - Common.shot_to_window(tree, Vector2.ZERO)
-		e.screen_relative = e.relative
-		var size := Vector2(DisplayServer.window_get_size())
-		if Input.mouse_mode == Input.MOUSE_MODE_CAPTURED:
-			e.position = (size / 2).floor()
-		else:
-			e.position = (_mouse_at + e.relative).clamp(Vector2.ZERO, size - Vector2.ONE)
-		e.global_position = e.position
-		e.button_mask = _mouse_mask
-		_mouse_at = e.position
-		return e
-	return null
-
-
-## While touch stands in for the mouse (Input.emulate_mouse_from_touch), the first finger moves the pointer, as on a
-## touchscreen.
-func _follow_finger(index: int, at: Vector2) -> void:
-	if Input.emulate_mouse_from_touch and index == 0:
-		_mouse_at = at
-
-
-## gdh's pointer starts each step where the display's pointer is, if something else moved it (the game warped it, or
-## gdh hasn't yet): a captured mouse is the game's to place.
-func _sync_pointer() -> void:
-	if Input.mouse_mode == Input.MOUSE_MODE_CAPTURED:
-		return
-	var real := DisplayServer.mouse_get_position()
-	if real != _pointer_seen:
-		_pointer_seen = real
-		_mouse_at = Vector2(real - DisplayServer.window_get_position())
-
-
-## Moves the display's own pointer to where a frame's injected events leave gdh's (a first finger's too:
-## _follow_finger), so get_mouse_position() and DisplayServer.mouse_get_position() say where it is. X answers a warp
-## with a motion event of its own, which would reach the game a frame or so later, on top of gdh's: it's taken now,
-## before the frame's events go in, and dropped (_input).
-func _warp_pointer(events: Array) -> void:
-	var to := Vector2.INF
-	for event in events:
-		if event is InputEventMouse:
-			to = event.global_position
-		elif (event is InputEventScreenTouch or event is InputEventScreenDrag) and event.index == 0 \
-				and Input.emulate_mouse_from_touch:
-			to = event.position
-	if to == Vector2.INF or Input.mouse_mode == Input.MOUSE_MODE_CAPTURED:
-		return
-	var window := Rect2i(DisplayServer.window_get_position(), DisplayServer.window_get_size())
-	var before := DisplayServer.mouse_get_position()
-	if before == window.position + Vector2i(to.round()):
-		_pointer_seen = before
-		return
-	DisplayServer.warp_mouse(Vector2i(to.round()))
-	# A round trip: once it answers, X has moved the pointer and sent its motion event.
-	_pointer_seen = DisplayServer.mouse_get_position()
-	if _pointer_seen == before or not window.has_point(_pointer_seen) or display == "windows":
-		return  # (a pointer that didn't move, or left the window, sends the game nothing; nor does the one on Windows,
-		# gdh_windows_guard's, which only the game sees)
-	_echoes = 0
-	_taking_echo = true
-	var deadline := Time.get_ticks_msec() + 100
-	while _echoes == 0 and Time.get_ticks_msec() < deadline:
-		OS.delay_usec(500)
-		DisplayServer.process_events()
-	_taking_echo = false
-
-
-## _input reaches the nodes last in the tree first, and the bridge comes after the game's, so it sees each event before
-## the game does.
-func _input(event: InputEvent) -> void:
-	if _taking_echo and event is InputEventMouseMotion:
-		_echoes += 1
-		get_viewport().set_input_as_handled()
 
 
 func _save_image(label: String) -> String:

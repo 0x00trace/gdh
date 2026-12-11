@@ -316,9 +316,10 @@ gdh review --from captures/sweep/sweep.json --out captures/glow-review --wait   
 
 ```sh
 gdh movie --project path/to/game --out captures/clip --seconds 20 --resolution 3840x2160
+gdh movie --project path/to/game --out captures/engine --step 120 --step "300 --hold throttle"   # with input
 ```
 
-`gdh movie` records the game with Godot's Movie Maker at a fixed frame rate (`--fps`, 60), every frame and the game's audio, as an MJPEG AVI at its best quality, and ffmpeg encodes it to `movie.mp4`: H.264 (crf 18, yuv420p, `+faststart`) with AAC audio. The output directory also gets `sheet.png`, a contact sheet of 16 frames over the run, and `report.json`. Movie Maker ignores `--resolution` (it records at the size the project's settings give its window), so gdh writes an `override.cfg` into the project for the run and removes it once Godot has read it; it refuses to touch an `override.cfg` it didn't write. gdh checks the movie's size and frame count, and flags a UI panel left over the middle of the screen for most of the run (a `covered` warning). It needs `ffmpeg` and `ffprobe`. See [docs/movie.md](docs/movie.md).
+`gdh movie` records the game with Godot's Movie Maker at a fixed frame rate (`--fps`, 60), every frame and the game's audio, as an MJPEG AVI at its best quality, and ffmpeg encodes it to `movie.mp4`: H.264 (crf 18, yuv420p, `+faststart`) with AAC audio. The output directory also gets `sheet.png`, a contact sheet of 16 frames over the run, and `report.json`. Movie Maker ignores `--resolution` (it records at the size the project's settings give its window), so gdh writes an `override.cfg` into the project for the run and removes it once Godot has read it; it refuses to touch an `override.cfg` it didn't write. gdh checks the movie's size and frame count, and flags a UI panel left over the middle of the screen for most of the run (a `covered` warning). `--step` sends the game input while it records: each is a step of frames with `gdh live step`'s input options, and the steps land on the frames a live session's would, so a movie shows, and its sound holds, what the input did ([docs/movie.md](docs/movie.md#input)). It needs `ffmpeg` and `ffprobe`. See [docs/movie.md](docs/movie.md).
 
 ## Probes
 
@@ -436,10 +437,11 @@ With Godot for Windows (`--display windows`), the game's window is on your deskt
 | `src/gdh/api.py`, `testing.py`, `export.py`, `windows_smoke.py` | `gdh api`, `gdh test` and `gdh export`, whose `--smoke` runs a Windows build on Windows |
 | `src/gdh/harness/capture.gd` | Runs inside Godot. Saves the views, runs the probes and writes `report.json`. |
 | `src/gdh/harness/live.gd`, `bridge.gd` | Run inside Godot for `gdh live`. The bridge takes commands over a local socket. |
+| `src/gdh/harness/input.gd` | The input gdh sends a game, for a live step and a movie's steps: the events, the pointer and the click checks |
 | `src/gdh/annotate.py`, `src/gdh/harness/annotate.gd`, `pick.gd` | `gdh live shot --annotate`: the geometry the game reports, and the drawing and labels over the shot; and `gdh live pick`, what's drawn at a pixel |
 | `src/gdh/harness/screen.gd`, `camera.gd` | Where nodes show on screen, for `find`, clicks by text or node and framed shots; and gdh's camera for `gdh live camera` |
 | `src/gdh/harness/frames.gd` | Runs inside Godot for `gdh live frames`: each frame's GPU and CPU time, and each pass's |
-| `src/gdh/harness/movie.gd` | The main loop for `gdh movie`: runs the scene for the frames asked for under Movie Maker |
+| `src/gdh/harness/movie.gd` | The main loop for `gdh movie`: runs the scene for the frames asked for under Movie Maker, and plays its steps of input |
 | `src/gdh/harness/track.gd` | Where nodes are frame by frame during a step, for trails, onion skins and filmstrips |
 | `src/gdh/harness/covered.gd` | Lists the UI panels drawn over the screen's centre, for `covered.py` |
 | `src/gdh/harness/editor.gd` | The editor's main loop for `gdh editor`: opens each scene and saves what the editor shows |
