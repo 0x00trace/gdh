@@ -2,11 +2,15 @@ extends Node2D
 ## gdh movie's input test scene: a lamp that lights, and a tone an octave higher, while ui_right is held; a Play
 ## button, which has the keyboard's focus, and a Start button that Play shows. Each frame the action went down or up on, and each frame after a press
 ## of a button, is printed ("input: down 31") and kept in `seen` ([[what, frame], ...]), so a test reads them from a
-## movie's log or from a live session.
+## movie's log or from a live session. `ticks` keeps what _physics_process saw the same way, by physics tick, and
+## `actions` each action event its _input was given ([[action, pressed], ...]).
 ## With "--low-processor" after "--", the game redraws only when something changed, as an application does.
 
 var frame := 0
 var seen := []
+var tick := 0
+var ticks := []
+var actions := []
 var _down := false
 var _played := false
 var _started := false
@@ -46,6 +50,28 @@ func _process(_delta: float) -> void:
 		_note("start")
 	lamp.color = Color(0.2, 1.0, 0.3) if down else Color(0.15, 0.15, 0.2)
 	tone.pitch_scale = 2.0 if down else 1.0
+
+
+## Stands in for a gamepad plugged into the machine whose left stick rests a little off centre: a motion that gdh
+## didn't send.
+func drift(value: float) -> void:
+	var motion := InputEventJoypadMotion.new()
+	motion.axis = JOY_AXIS_LEFT_X
+	motion.axis_value = value
+	Input.parse_input_event(motion)
+
+
+func _input(event: InputEvent) -> void:
+	if event is InputEventAction:
+		actions.append([String(event.action), event.pressed])
+
+
+func _physics_process(_delta: float) -> void:
+	tick += 1
+	if Input.is_action_just_pressed("ui_right"):
+		ticks.append(["just_pressed", tick])
+	if Input.is_action_just_released("ui_right"):
+		ticks.append(["just_released", tick])
 
 
 func _note(what: String) -> void:

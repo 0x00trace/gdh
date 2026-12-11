@@ -68,6 +68,11 @@ var _held := true
 var _game_paused := false
 var _last_request_ms := 0
 var _notes: Array[String] = []
+## The InputEvents due as a step ended (a --hold's release, a press sent at its end): they go to the game before its
+## next frame, as a player's would, so is_action_just_released and is_action_just_pressed are true on that frame. While
+## gdh holds the game they wait, since the frames it draws while held aren't the game's: _cmd_step sends them before its
+## first frame, and _process as soon as the game runs.
+var _carried: Array = []
 var _shot_count := 0
 var _game_frames := 0
 var _vsync_noted := false
@@ -151,6 +156,9 @@ func _process(_delta: float) -> void:
 	_poll_network()
 	if not _busy and not _queue.is_empty():
 		_handle(_queue.pop_front())
+	if not _held and not _carried.is_empty():
+		input.send(_carried)  # (the game runs next frame: run, or a step that left it running)
+		_carried = []
 	if idle_timeout_s > 0 and not _busy and Time.get_ticks_msec() - _last_request_ms > idle_timeout_s * 1000.0:
 		print("gdh bridge: no requests for %d s, quitting." % idle_timeout_s)
 		get_tree().quit()
@@ -333,8 +341,12 @@ func _set_held(held: bool) -> void:
 ## Events with "at": k are injected before frame k+1 of the step (0 = before
 ## the first frame). They're injected right after unpausing, where real input
 ## arrives, so _input, is_action_just_pressed and is_action_pressed all see them.
-## A step of 0 frames runs none: its events go to the game, and it stays held.
+## Those at the step's end ("at": frames) are carried to the game's next frame
+## (_carried). A step of 0 frames runs none: its events are carried too.
 func _cmd_step(args: Dictionary) -> Dictionary:
+	if not _carried.is_empty() and args.get("events", []).any(func(spec: Variant) -> bool:
+			return spec is Dictionary and spec.has("on")):
+		await _settle_carried()
 	var aimed: Variant = input.aim(args.get("events", []))
 	if aimed is String:
 		return {"error": aimed}
@@ -388,12 +400,14 @@ func _cmd_step(args: Dictionary) -> Dictionary:
 	var shot_frames := []
 	var started_sounds := []
 	for i in frames + 1:
-		input.send(timeline.get(i, []))
+		var due: Array = timeline.get(i, [])
+		if i == 0:
+			due = _carried + due
+			_carried = []
 		if i == frames:
-			# The step's last events (a --hold's release) go to the game now, while it still runs. Held, a paused
-			# node never sees them, so a game that tracks its keys by their events would keep them down.
-			Input.flush_buffered_events()
+			_carried = due  # The step's last events (a --hold's release) reach the game before its next frame.
 			break
+		input.send(due)
 		await _frame_done
 		ran += 1
 		if track != null:
@@ -409,14 +423,12 @@ func _cmd_step(args: Dictionary) -> Dictionary:
 		if cover_every > 0 and (i + 1) % cover_every == 0:
 			cover_samples.append(Covered.sample(get_tree()))
 		if not watch.is_empty() and _watch_check(watch, i + 1):
-			# --until holds: the step ends here. The events due before the next frame go, and those at the step's end
-			# (a --hold's release), so nothing is left down that the step would have let go; later ones don't.
-			var due: Array = timeline.get(i + 1, [])
+			# --until holds: the step ends here. The events due before the next frame, and those at the step's end
+			# (a --hold's release), are carried to the game's next frame, so nothing is left down that the step would
+			# have let go; later ones are dropped.
+			_carried = timeline.get(i + 1, [])
 			if i + 1 < frames:
-				due = due + timeline.get(frames, [])
-			for event in due:
-				Input.parse_input_event(event)
-			Input.flush_buffered_events()
+				_carried = _carried + timeline.get(frames, [])
 			break
 
 		if monitors_every >= 0 and ((monitors_every > 0 and (i + 1) % monitors_every == 0) or i + 1 == frames):
@@ -446,6 +458,19 @@ func _cmd_step(args: Dictionary) -> Dictionary:
 	if monitors_every >= 0:
 		result.monitors = monitor_samples
 	return result
+
+
+## A click by text or node is aimed at what the game shows, so the input the last step let go as it ended (a click's
+## release, which presses a Button) reaches the game first, in a frame of its own.
+func _settle_carried() -> void:
+	var was_held := _held
+	_set_held(false)
+	input.send(_carried)
+	_carried = []
+	await _frame_done
+	_set_held(was_held)
+	_notes.append("The input the last step let go as it ended went to the game first, in a frame of its own, so this "
+			+ "step's click is aimed at what it shows.")
 
 
 ## gdh starts the game with V-Sync off, so steps run as fast as the GPU goes. On the GPU

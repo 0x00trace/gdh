@@ -5,11 +5,16 @@ while the mouse is captured, and zooms its Map on Ctrl and the wheel. "save" is 
 scene. The gamepad goes through Godot's built-in actions: ui_select is its Y button, ui_left and ui_right its D-pad
 and left stick.
 """
+import json
 import os
+import socket
+import time
+from concurrent.futures import ThreadPoolExecutor
 
 import pytest
 
 from conftest import TESTBED, gdh, gdh_json
+from gdh import live as client
 
 SESSION = f"test-input-{os.getpid()}"
 LIST = "get_node('List').scroll_vertical"
@@ -139,6 +144,210 @@ def test_look_turns_a_captured_mouse(devices):
         assert value("look_at") == [width // 2, height // 2]
     finally:
         value("Input.set_mouse_mode(0)")
+
+
+HOLD = f"test-input-hold-{os.getpid()}"
+
+
+@pytest.fixture
+def lamp(tmp_path, display):
+    """A session on testbed/movie/input.tscn, which keeps each frame ui_right went down or up on and was just pressed
+    or just released on, as its _process saw them (`seen`) and as its _physics_process did (`ticks`)."""
+    gdh("live", "start", "--project", TESTBED, "--scene", "res://movie/input.tscn", "--session", HOLD,
+        "--out", tmp_path)
+    yield lambda *args: gdh_json("live", *args, "--session", HOLD)
+    gdh("live", "stop", "--session", HOLD)
+
+
+def read(lamp, expr):
+    return lamp("eval", expr)["result"]["value"]
+
+
+@pytest.mark.parametrize("hold", ["ui_right", "key:Right", "joy:dpad_right"])
+def test_a_holds_release_is_just_released_on_the_next_frame(lamp, hold):
+    lamp("step", "30", "--hold", hold)
+    # Held between the steps, the game hasn't run a frame since the release: it reaches the game before the next.
+    assert read(lamp, "Input.is_action_pressed('ui_right')") is True
+    lamp("step", "3")
+    assert read(lamp, "seen") == [["down", 1], ["just_pressed", 1], ["up", 31], ["just_released", 31]]
+    assert read(lamp, "ticks") == [["just_pressed", 1], ["just_released", 31]]
+    # The game's _input is given the release once, before the next step's first frame, and nothing of gdh's own.
+    assert read(lamp, "actions") == ([["ui_right", True], ["ui_right", False]] if hold == "ui_right" else [])
+
+
+def test_a_tap_in_a_step_of_one_frame_is_just_released_on_the_next(lamp):
+    lamp("step", "1", "--tap", "ui_right")
+    lamp("step", "3")
+    assert read(lamp, "seen") == [["down", 1], ["just_pressed", 1], ["up", 2], ["just_released", 2]]
+    assert read(lamp, "ticks") == [["just_pressed", 1], ["just_released", 2]]
+
+
+def test_a_hold_an_until_ends_early_is_just_released_on_the_next_frame(lamp):
+    lamp("step", "30", "--hold", "ui_right", "--until", "frame >= 10")
+    assert read(lamp, "frame") == 10
+    lamp("step", "3")
+    assert read(lamp, "seen") == [["down", 1], ["just_pressed", 1], ["up", 11], ["just_released", 11]]
+    assert read(lamp, "ticks") == [["just_pressed", 1], ["just_released", 11]]
+
+
+def test_a_hold_after_a_hold_is_let_go_and_pressed_between_their_frames(lamp):
+    lamp("step", "5", "--hold", "ui_right")
+    lamp("step", "5", "--hold", "ui_right")
+    lamp("step", "3")
+    # As for a player who lets go and presses again between two frames: the action never reads as up.
+    assert read(lamp, "seen") == [["down", 1], ["just_pressed", 1], ["just_pressed", 6], ["just_released", 6],
+                                  ["up", 11], ["just_released", 11]]
+    assert read(lamp, "ticks") == [["just_pressed", 1], ["just_pressed", 6], ["just_released", 6],
+                                   ["just_released", 11]]
+
+
+def test_a_holds_release_is_just_released_on_a_step_that_moves_the_pointer(lamp):
+    lamp("step", "5", "--hold", "ui_right")
+    lamp("step", "3", "--move", "300,100")  # (moving the display's pointer reads the display's events early)
+    assert read(lamp, "seen") == [["down", 1], ["just_pressed", 1], ["up", 6], ["just_released", 6]]
+    assert read(lamp, "ticks") == [["just_pressed", 1], ["just_released", 6]]
+
+
+def test_a_holds_release_is_just_released_in_a_window_that_takes_no_input(lamp):
+    lamp("step", "5", "--hold", "ui_right")
+    lamp("eval", "get_viewport().set_disable_input(true)")  # Input still has the action's state, as for a player.
+    lamp("step", "3")
+    lamp("eval", "get_viewport().set_disable_input(false)")
+    lamp("step", "3")
+    assert read(lamp, "seen") == [["down", 1], ["just_pressed", 1], ["up", 6], ["just_released", 6]]
+
+
+def test_letting_a_key_go_leaves_a_stick_where_it_rests(lamp):
+    # ui_right is the Right key and the left stick. Short of the action's dead zone the stick doesn't press it, and
+    # Input.get_vector still reads how far it's pushed.
+    lamp("step", "5", "--hold", "key:Right", "--axis", "left_x=0.3")
+    lamp("step", "3")
+    assert read(lamp, "Input.get_action_raw_strength('ui_right')") == pytest.approx(0.3)
+    assert [e for e in read(lamp, "seen") if e[0] in ("down", "up")] == [["down", 1], ["up", 6]]
+
+
+def test_a_holds_release_is_just_released_with_a_gamepad_that_rests_off_centre(lamp):
+    lamp("eval", "drift(0.02)")  # the machine's own gamepad, not a --axis: nothing of gdh's rests on the action
+    lamp("step", "5", "--hold", "key:Right")
+    lamp("step", "3")
+    assert read(lamp, "seen") == [["down", 1], ["just_pressed", 1], ["up", 6], ["just_released", 6]]
+
+
+def test_a_command_waiting_as_a_hold_ends_leaves_its_release_just_released(lamp):
+    # A game left running takes the next request in the frame a step ends in: here a step of no frames, which reads
+    # the input sent so far, the marker for the hold's release with it.
+    instance = client.instances(client.load_session(HOLD))[0]
+    hold = [{"action": "ui_right", "pressed": True, "at": 0}, {"action": "ui_right", "pressed": False, "at": 2000}]
+    lamp("run")
+    with ThreadPoolExecutor(2) as pool:
+        first = pool.submit(client.request, instance, "step", {"frames": 2000, "events": hold})
+        time.sleep(0.05)  # (a step runs its frames as fast as they draw: 2000 last well past this)
+        second = pool.submit(client.request, instance, "step", {"frames": 0, "events": []})
+        first, second = first.result(), second.result()
+    assert first["ok"] and second["ok"] and first["frame"] == second["frame"]  # (the same frame: the case meant)
+    time.sleep(0.3)
+    lamp("pause")
+    seen = read(lamp, "seen")
+    down = seen[0][1]
+    assert seen == [["down", down], ["just_pressed", down], ["up", down + 2000], ["just_released", down + 2000]]
+
+
+def both(instance, *requests):
+    """Sends requests to a game one behind the other, each on a connection of its own, before any is answered, so the
+    later ones wait while the first runs. Returns their replies."""
+    socks = []
+    for cmd, args in requests:
+        sock = socket.create_connection(("127.0.0.1", instance["port"]), timeout=10)
+        sock.sendall((json.dumps({"id": 1, "token": instance["token"], "cmd": cmd, "args": args}) + "\n").encode())
+        socks.append(sock)
+    replies = []
+    for sock in socks:
+        with sock:
+            sock.settimeout(120)
+            data = b""
+            while b"\n" not in data:
+                data += sock.recv(1 << 16)
+        replies.append(json.loads(data.split(b"\n", 1)[0]))
+    return replies
+
+
+def test_a_pause_waiting_as_a_hold_ends_leaves_its_release_for_the_next_step(lamp):
+    instance = client.instances(client.load_session(HOLD))[0]
+    hold = [{"action": "ui_right", "pressed": True, "at": 0}, {"action": "ui_right", "pressed": False, "at": 2000}]
+    lamp("run")
+    first, second = both(instance, ("step", {"frames": 2000, "events": hold}), ("pause", {}))
+    assert first["ok"] and second["ok"] and first["frame"] == second["frame"]
+    lamp("step", "3")
+    seen = read(lamp, "seen")
+    down = seen[0][1]
+    assert seen == [["down", down], ["just_pressed", down], ["up", down + 2000], ["just_released", down + 2000]]
+
+
+def test_a_step_that_fails_pushes_no_stick(lamp):
+    instance = client.instances(client.load_session(HOLD))[0]
+    failed = client.request(instance, "step", {"frames": 5, "events": [{"joy_axis": 0, "value": 0.3, "at": 0}],
+                                               "track": ["Nope"]})
+    assert not failed["ok"]
+    lamp("step", "5", "--hold", "key:Right")
+    lamp("step", "3")
+    assert read(lamp, "Input.get_action_raw_strength('ui_right')") == 0
+    assert read(lamp, "seen") == [["down", 1], ["just_pressed", 1], ["up", 6], ["just_released", 6]]
+
+
+def test_a_stick_on_another_gamepad_stays_where_it_rests(lamp):
+    instance = client.instances(client.load_session(HOLD))[0]
+    sticks = [{"joy_axis": 0, "value": 0.3, "device": 1, "at": 0}, {"joy_axis": 0, "value": 0.0, "device": 0, "at": 0}]
+    assert client.request(instance, "step", {"frames": 1, "events": sticks})["ok"]
+    lamp("step", "5", "--hold", "key:Right")
+    lamp("step", "3")
+    assert read(lamp, "Input.get_action_raw_strength('ui_right')") == pytest.approx(0.3)
+
+
+def test_a_stick_the_game_let_go_itself_stays_let_go(lamp):
+    lamp("step", "1", "--axis", "left_x=0.3")
+    lamp("eval", "Input.action_release('ui_right')")
+    lamp("step", "5", "--hold", "key:Right")
+    lamp("step", "3")
+    assert read(lamp, "seen") == [["down", 2], ["just_pressed", 2], ["up", 7], ["just_released", 7]]
+
+
+def test_a_click_by_text_after_a_click_let_go_as_its_step_ended_lands(lamp):
+    # Play shows Start when it's let go, and a click of one frame is let go as its step ends.
+    lamp("step", "1")
+    lamp("step", "1", "--click-text", "Play")
+    reply = lamp("step", "5", "--click-text", "Start")
+    assert "in a frame of its own" in json.dumps(reply)
+    # The frames a movie gives the same clicks with that frame in the step before: "2 --click-text Play".
+    assert read(lamp, "seen") == [["play", 3], ["start", 5]]
+
+
+def test_a_step_of_no_frames_leaves_the_release_for_the_next_frame(lamp):
+    lamp("step", "5", "--hold", "ui_right")
+    lamp("step", "0", "--move", "10,10")
+    lamp("step", "3")
+    assert read(lamp, "seen") == [["down", 1], ["just_pressed", 1], ["up", 6], ["just_released", 6]]
+    assert read(lamp, "ticks") == [["just_pressed", 1], ["just_released", 6]]
+
+
+def test_an_action_pressed_again_before_the_next_frame_stays_down(lamp):
+    lamp("step", "5", "--hold", "ui_right")
+    lamp("step", "0", "--press", "ui_right")
+    lamp("step", "3")
+    assert read(lamp, "Input.is_action_pressed('ui_right')") is True
+    assert [e for e in read(lamp, "seen") if e[0] in ("down", "up")] == [["down", 1]]
+    lamp("step", "1", "--release", "ui_right")
+    assert read(lamp, "seen")[-2:] == [["up", 9], ["just_released", 9]]
+
+
+def test_a_holds_release_is_just_released_in_a_game_left_running(lamp):
+    lamp("run")
+    lamp("step", "5", "--hold", "ui_right")
+    time.sleep(0.3)  # The game runs on after the step: the frame after the hold's last is one of these.
+    lamp("pause")
+    seen = read(lamp, "seen")
+    down = seen[0][1]
+    assert seen == [["down", down], ["just_pressed", down], ["up", down + 5], ["just_released", down + 5]]
+    assert [e[0] for e in read(lamp, "ticks")] == ["just_pressed", "just_released"]
 
 
 @pytest.mark.parametrize("args, message", [
