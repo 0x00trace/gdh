@@ -251,8 +251,9 @@ def test_a_step_that_is_not_one_is_refused(tmp_path, step, message):
     assert not (tmp_path / "godot.log").exists()
 
 
-def test_a_step_clicks_a_button_by_its_text(tmp_path):
-    proc = steps(tmp_path, "--step", "5", "--step", "5 --click-text Play", "--step", "5")
+@pytest.mark.parametrize("click", ["--click-text Play", "--click-node Play"])
+def test_a_step_clicks_a_button_by_its_text_or_its_path(tmp_path, click):
+    proc = steps(tmp_path, "--step", "5", "--step", f"5 {click}", "--step", "5")
     assert ["play", 7] in seen(tmp_path)  # pressed before frame 6 and let go before frame 7, when a Button fires
     step = json.loads((tmp_path / "report.json").read_text())["steps"][1]
     assert step["aimed"][0]["path"] == "Play" and step["aimed"][0]["text"] == "Play"
