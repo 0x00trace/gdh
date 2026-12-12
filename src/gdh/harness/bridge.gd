@@ -472,10 +472,22 @@ func _settle_carried() -> void:
 	_carried = []
 	Input.flush_buffered_events()
 	_set_held(true)
-	await _frame_done  # (held: deferred calls run, the game's nodes don't)
+	# Held: deferred calls run, the game's nodes don't. One that unpauses the game (a Resume button's) runs at the end
+	# of this frame, before it's drawn: it's the game's own pause that's let go, and gdh still holds it.
+	await RenderingServer.frame_pre_draw
+	_keep_held()
+	await _frame_done  # (a scene change, and what the new scene puts off to its first frame's end)
+	await RenderingServer.frame_pre_draw
+	_keep_held()
 	_set_held(was_held)
 	_notes.append("The input the last step left for the game's next frame went to it at once, so this step's click is "
 			+ "aimed at what it did; is_action_just_pressed and is_action_just_released don't see it.")
+
+
+func _keep_held() -> void:
+	if not get_tree().paused:
+		_game_paused = false
+		get_tree().paused = true
 
 
 ## gdh starts the game with V-Sync off, so steps run as fast as the GPU goes. On the GPU

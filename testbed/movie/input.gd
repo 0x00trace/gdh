@@ -16,6 +16,10 @@ var _played := false
 var _started := false
 ## Play shows Start at the end of the frame (set_deferred), as a handler that changes scene or fills a container does.
 var deferred := false
+## Play unpauses the game at the end of the frame, as a pause menu's Resume button does.
+var unpause := false
+## Play changes to menu.tscn, whose Go button sits in a VBoxContainer.
+var change_scene := false
 
 @onready var lamp: Polygon2D = $Lamp
 @onready var tone: AudioStreamPlayer = $Tone
@@ -29,6 +33,10 @@ func _ready() -> void:
 	OS.low_processor_usage_mode = "--low-processor" in OS.get_cmdline_user_args()
 	play.pressed.connect(func() -> void:
 		_played = true
+		if unpause:
+			get_tree().set_deferred("paused", false)
+		if change_scene:
+			get_tree().change_scene_to_file("res://movie/menu.tscn")
 		if deferred:
 			start.set_deferred("visible", true)
 		else:

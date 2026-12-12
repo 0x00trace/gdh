@@ -1,0 +1,8 @@
+[gd_scene format=3 uid="uid://br87jtjudsax0"]
+
+[ext_resource type="Script" uid="uid://dfsg171tkh0hl" path="res://movie/menu.gd" id="1_menu"]
+
+[node name="Menu" type="VBoxContainer"]
+offset_left = 300.0
+offset_top = 100.0
+script = ExtResource("1_menu")

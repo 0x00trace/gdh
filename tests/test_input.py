@@ -334,6 +334,23 @@ def test_a_click_by_text_after_a_click_let_go_as_its_step_ended_sees_deferred_ch
     assert [e[0] for e in read(lamp, "seen")] == ["play", "start"]
 
 
+def test_a_click_by_text_after_a_resume_runs_no_game_frame(lamp):
+    lamp("eval", "set('unpause', true)")
+    lamp("step", "1")
+    lamp("step", "1", "--click-text", "Play")
+    before = read(lamp, "frame")
+    lamp("step", "5", "--click-text", "Start")
+    assert read(lamp, "frame") == before + 5
+
+
+def test_a_click_by_text_after_a_scene_change_lands_in_the_new_scene(lamp):
+    lamp("eval", "set('change_scene', true)")
+    lamp("step", "1")
+    lamp("step", "1", "--click-text", "Play")
+    lamp("step", "3", "--click-text", "Go")
+    assert read(lamp, "went") is True
+
+
 def test_a_click_at_a_pixel_after_a_click_let_go_as_its_step_ended_lets_the_first_press(lamp):
     lamp("step", "1")
     lamp("step", "1", "--click-text", "Play")
