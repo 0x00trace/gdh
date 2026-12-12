@@ -203,6 +203,18 @@ def test_gdhs_mouse_motions_in_one_frame_stay_apart_with_accumulated_input_off(l
     lamp("step", "1")
     assert read(lamp, "motions") == 3
     assert read(lamp, "actions") == []  # (nothing gdh puts between them to keep them apart)
+    assert read(lamp, "strays") == []
+
+
+def test_gdhs_drags_of_a_finger_in_one_frame_stay_apart_with_accumulated_input_off(lamp):
+    lamp("eval", "Input.set_use_accumulated_input(false)")
+    instance = client.instances(client.load_session(HOLD))[0]
+    drag = [{"touch": [100, 100], "index": 0, "pressed": True, "at": 0}] + [
+        {"touch_drag": [100 + 20 * k, 100], "index": 0, "at": 0} for k in (1, 2, 3)]
+    assert client.request(instance, "step", {"frames": 1, "events": drag})["ok"]
+    lamp("step", "1")
+    assert read(lamp, "drags") == 3
+    assert read(lamp, "strays") == []
 
 
 def test_the_games_own_mouse_motion_stays_one_event_at_a_time_with_accumulated_input_off(lamp):

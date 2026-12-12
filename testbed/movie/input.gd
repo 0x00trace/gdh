@@ -12,6 +12,10 @@ var tick := 0
 var ticks := []
 var actions := []
 var motions := 0
+## How many screen drags _input was given, and the class of each event the window was given that a player's input
+## never is (gdh's own, which it must keep to itself).
+var drags := 0
+var strays := []
 ## Mouse motions to send in the next frame, from the game's own side (wiggle).
 var wiggles := 0
 var _down := false
@@ -46,6 +50,9 @@ func _ready() -> void:
 			start.visible = true)
 	start.pressed.connect(func() -> void: _started = true)
 	play.grab_focus()
+	get_window().window_input.connect(func(event: InputEvent) -> void:
+		if event is InputEventMIDI or event is InputEventGesture:
+			strays.append(event.get_class()))
 
 
 func _process(_delta: float) -> void:
@@ -95,6 +102,8 @@ func _input(event: InputEvent) -> void:
 		actions.append([String(event.action), event.pressed])
 	elif event is InputEventMouseMotion:
 		motions += 1
+	elif event is InputEventScreenDrag:
+		drags += 1
 	elif event is InputEventMIDI:
 		actions.append(["midi", false])
 
