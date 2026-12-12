@@ -153,12 +153,11 @@ def test_click_presses_button(arena):
 def test_right_hold_stays_down_for_the_step(arena):
     held, released = value("[right_held_frames, right_releases]")
     live("step", "12", "--right-hold", "300,200")
-    after_held, after_released = value("[right_held_frames, right_releases]")
-    # Down for the whole step, and let go at its end: the game sees the release before it's held again.
+    after_held = value("right_held_frames")
+    # Down for the whole step, and let go at its end: the game sees the release before its next frame.
     assert after_held - held >= 11
-    assert after_released == released + 1
     live("step", "5")
-    assert value("right_held_frames") == after_held
+    assert value("[right_held_frames, right_releases]") == [after_held, released + 1]
 
 
 def test_a_drag_carries_its_motion_and_buttons(arena):

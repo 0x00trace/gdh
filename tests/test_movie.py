@@ -201,8 +201,9 @@ def test_steps_land_on_the_frames_a_live_session_gives_them(tmp_path):
         live = gdh_json("live", "eval", "seen", "--session", SESSION)["result"]["value"]
     finally:
         gdh("live", "stop", "--session", SESSION)
-    assert held(live) == held(seen(tmp_path / "movie")) == [["down", 31], ["up", 61], ["play", 72], ["down", 81],
-                                                            ["up", 82]]
+    assert live == seen(tmp_path / "movie") == [
+        ["down", 31], ["just_pressed", 31], ["up", 61], ["just_released", 61], ["play", 72],
+        ["down", 81], ["just_pressed", 81], ["up", 82], ["just_released", 82]]
 
 
 def test_the_movie_holds_what_the_input_did(tmp_path):
@@ -293,7 +294,7 @@ def test_a_click_by_text_after_a_click_that_ends_with_its_step_is_refused(tmp_pa
         live = gdh_json("live", "eval", "seen", "--session", SESSION)["result"]["value"]
     finally:
         gdh("live", "stop", "--session", SESSION)
-    assert held(live) == held(seen(tmp_path)) == [["play", 3], ["start", 5]]
+    assert live == seen(tmp_path) == [["play", 3], ["start", 5]]
 
 
 def test_a_key_no_keyboard_has_is_refused_before_the_recording(tmp_path):
