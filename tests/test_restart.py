@@ -122,6 +122,45 @@ def test_restart_replay_returns_to_the_same_frame_and_state(tmp_path):
         gdh("live", "stop", "--session", name)
 
 
+WAITS = "extends RefCounted\n\nfunc run(scene):\n\tfor i in 10:\n\t\tawait scene.get_tree().process_frame\n" \
+        "\treturn scene.ticks\n"
+
+
+def test_a_replay_with_an_eval_file_that_waited_while_running_returns_to_the_same_frame(tmp_path):
+    name = f"{SESSION}-evalfile"
+    start(name, tmp_path / "a")
+    try:
+        script = tmp_path / "waits.gd"
+        script.write_text(WAITS)
+        live(name, "step", "5", "--hold", "ui_right")
+        live(name, "run")
+        live(name, "eval", "--file", script)
+        live(name, "pause")
+        frame = live(name, "status")["result"]["frame"]
+        proc = gdh("live", "restart", "--session", name, "--replay")
+        assert f"held at frame {frame}" in proc.stdout.splitlines()[-1], proc.stdout + proc.stderr
+        assert live(name, "status")["result"]["frame"] == frame
+    finally:
+        gdh("live", "stop", "--session", name)
+
+
+def test_save_scenario_keeps_an_eval_file(tmp_path):
+    name = f"{SESSION}-save-evalfile"
+    start(name, tmp_path / "a")
+    try:
+        script = tmp_path / "waits.gd"
+        script.write_text(WAITS)
+        live(name, "step", "5")
+        live(name, "eval", "--file", script)
+        saved = run("live", "save-scenario", "--session", name, tmp_path / "s.scenario.json")
+        assert saved.returncode == 0, saved.stderr
+        steps = json.loads((tmp_path / "s.scenario.json").read_text())["steps"]
+        assert steps[1]["request"] == "eval" and steps[1]["args"]["source"] == WAITS
+        assert steps[1]["args"]["path"] == str(script) and steps[1]["timeout"] > 300
+    finally:
+        gdh("live", "stop", "--session", name)
+
+
 def test_a_replay_steps_the_frames_each_step_ran():
     from gdh.restart import replay_plan
     press, release = {"action": "a", "pressed": True}, {"action": "a", "pressed": False}

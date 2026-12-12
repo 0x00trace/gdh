@@ -94,6 +94,56 @@ def test_eval_file_that_doesnt_compile_fails_and_says_where(arena, tmp_path):
     assert value("1 + 1") == 2  # (the session carries on)
 
 
+def test_eval_file_isnt_blamed_for_errors_the_game_raises_while_it_waits(arena, tmp_path):
+    # A node of the game's that raises an error every frame, even while held, then a script that waits 3 frames.
+    noisy = tmp_path / "noisy.gd"
+    noisy.write_text("extends RefCounted\n\nfunc run(scene):\n\tvar s := GDScript.new()\n"
+                     "\ts.source_code = 'extends Node\\nfunc _process(_d):\\n\\tpush_error(\"noisy game\")\\n'\n"
+                     "\ts.reload()\n\tvar n: Node = s.new()\n\tn.name = 'Noisy'\n"
+                     "\tn.process_mode = Node.PROCESS_MODE_ALWAYS\n\tscene.add_child(n)\n")
+    waits = tmp_path / "waits.gd"
+    waits.write_text("extends RefCounted\n\nfunc run(scene):\n"
+                     "\tfor i in 3:\n\t\tawait scene.get_tree().process_frame\n\treturn 'waited'\n")
+    live("eval", "--file", noisy)
+    try:
+        proc = gdh("live", "eval", "--file", waits, "--session", SESSION, check=False)
+        assert proc.returncode == 0, proc.stderr
+        assert "noisy game" in proc.stderr  # (reported, not blamed)
+    finally:
+        gdh("live", "eval", "scene.get_node('Noisy').free()", "--session", SESSION, check=False)
+
+
+def file_request(path, source, timeout=None):
+    """An eval --file request sent straight to the arena's game, waiting at most 30 s for its reply."""
+    from gdh import live as client
+    instance = client.instances(client.load_session(SESSION))[0]
+    args = {"source": source, "path": str(path), **({"timeout": timeout} if timeout else {})}
+    return client.request(instance, "eval", args, timeout=30)
+
+
+def test_eval_file_whose_run_never_returns_gives_the_session_back(arena, tmp_path):
+    never = tmp_path / "never.gd"
+    reply = file_request(never, "extends RefCounted\n\nfunc run(scene):\n"
+                                "\tawait scene.get_tree().create_timer(3600).timeout\n", timeout=2)
+    assert not reply["ok"] and "didn't return" in reply["error"] and str(never) in reply["error"]
+    assert value("1 + 1") == 2
+
+
+def test_eval_file_that_raises_an_error_after_it_waits_fails(arena, tmp_path):
+    late = tmp_path / "late.gd"
+    reply = file_request(late, "extends RefCounted\n\nfunc run(scene):\n"
+                               "\tawait scene.get_tree().process_frame\n\tvar d := {}\n\treturn d.missing.size()\n",
+                         timeout=10)
+    assert not reply["ok"] and "raised errors" in reply["error"]
+    assert value("1 + 1") == 2
+
+
+def test_an_eval_file_request_waits_as_long_as_gdh_live_eval_file_does():
+    from gdh.live import EVAL_FILE_TIMEOUT, reply_timeout
+    assert reply_timeout("eval", {"source": "x", "path": "p"}) >= EVAL_FILE_TIMEOUT
+    assert reply_timeout("eval", {"expr": "1"}) == 300
+
+
 def test_eval_reaches_engine_singletons(arena):
     assert value("Engine.get_physics_ticks_per_second()") == 60
 

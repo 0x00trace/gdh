@@ -156,8 +156,7 @@ def replay(session, entries, source):
     began = time.monotonic()
     frame = 0
     for number, (cmd, args, instance) in enumerate(plan, 1):
-        frames = args.get("frames", 0) if cmd == "step" else 0
-        reply = live.call(session, cmd, args, instance=instance, timeout=max(300, 2 * frames))
+        reply = live.call(session, cmd, args, instance=instance, timeout=live.reply_timeout(cmd, args))
         for part in reply.get("instances", [reply]):
             live.problems({"errors": part.get("errors", [])}, "replay: ")
             live.count_errors(part)

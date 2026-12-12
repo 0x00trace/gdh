@@ -609,8 +609,10 @@ def recorded_steps(name):
         instance = {"instance": step["instance"]} if "instance" in step else {}
         if "step" in step:  # the frames and events replay it; what a step measured (monitors, say) doesn't matter
             step = {"step": step["step"], **({"events": step["events"]} if step.get("events") else {}), **instance}
-        elif step.get("request") == "eval":
+        elif step.get("request") == "eval" and "expr" in step["args"]:
             step = {"eval": step["args"]["expr"], **instance}
+        elif step.get("request") == "eval":  # eval --file: the script's text, as it was then
+            step = {**step, "timeout": live.reply_timeout("eval", step["args"])}
         steps.append(step)
     return steps
 

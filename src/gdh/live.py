@@ -1370,8 +1370,8 @@ def cmd_eval(args):
         except OSError as e:
             raise SystemExit(f"gdh: can't read {args.file}: {e.strerror}")
         # (a file's run can await frames, or simulate a lot: it has longer than an expression to answer)
-        reply = call(session, "eval", {"source": source, "path": str(path)}, instance=args.instance,
-                     timeout=EVAL_FILE_TIMEOUT)
+        request = {"source": source, "path": str(path), "timeout": args.timeout}
+        reply = call(session, "eval", request, instance=args.instance, timeout=reply_timeout("eval", request))
     result = report(reply, args.json)
     if not args.json:
         for prefix, r in each(reply, result):
@@ -1379,8 +1379,10 @@ def cmd_eval(args):
     return 0
 
 
-# The most seconds gdh waits for an eval --file's script to return.
+# The most seconds the game waits for an eval --file's script to return when --timeout doesn't say, and the seconds
+# the client gives it on top, to answer.
 EVAL_FILE_TIMEOUT = 1800
+EVAL_FILE_MARGIN = 60
 
 # The most seconds `run --until` lets the game run when --seconds doesn't say, and the seconds between its checks.
 RUN_MOST = 30.0
@@ -1515,9 +1517,17 @@ def cmd_pipe(args):
 
 
 def reply_timeout(cmd, args):
-    """How long a request waits for its reply, in seconds: a step's grows with its frames, as `gdh live step`'s does."""
-    frames = args.get("frames") if isinstance(args, dict) else None
-    return max(300, 2 * int(frames)) if cmd == "step" and isinstance(frames, (int, float)) else 300
+    """How long a request waits for its reply, in seconds: a step's grows with its frames, as `gdh live step`'s does,
+    and an eval --file's script has its timeout (the game's wait for it) and a margin."""
+    if not isinstance(args, dict):
+        return 300
+    frames = args.get("frames")
+    if cmd == "step" and isinstance(frames, (int, float)):
+        return max(300, 2 * int(frames))
+    if cmd == "eval" and "source" in args:
+        timeout = args.get("timeout")
+        return (timeout if isinstance(timeout, (int, float)) else EVAL_FILE_TIMEOUT) + EVAL_FILE_MARGIN
+    return 300
 
 
 def session_alive(session):
@@ -1985,6 +1995,8 @@ def add_parsers(sub):
     p.add_argument("--file", metavar="FILE",
                    help="Run a GDScript file kept anywhere (extends RefCounted, func run(scene)) inside the game, "
                         "with its classes and autoloads; prints what run returns, as JSON")
+    p.add_argument("--timeout", type=float, default=EVAL_FILE_TIMEOUT, metavar="S",
+                   help=f"With --file: fail if run hasn't returned after S seconds (default {EVAL_FILE_TIMEOUT})")
 
     p = command("run", cmd_run, "Let every instance run in real time: until pause, for --seconds, or until --until holds",
                 instance=one)

@@ -756,12 +756,29 @@ func _eval_file(args: Dictionary) -> Dictionary:
 			(made as Object).free()
 		errors.restore(earlier)
 		return {"error": "%s needs func run(scene), in a script that extends RefCounted." % path}
-	var value: Variant = await made.run(get_tree().current_scene)
+	# run goes on beside this, which waits for it up to args.timeout seconds: one that never returns (an await on a
+	# signal that never comes) gives the session back then. One that never ends without awaiting can't be stopped.
+	var box := {}
+	_run_file(made, box)
+	var seconds := float(args.get("timeout", 1800))
+	var deadline := Time.get_ticks_msec() + int(seconds * 1000.0)
+	while not box.has("value") and Time.get_ticks_msec() < deadline:
+		await _frame_done
 	var raised := _named(errors.drain(), script, path)
 	errors.restore(earlier + raised)
-	if raised.any(func(e: Dictionary) -> bool: return e.type != "warning"):
+	# Only an error in the file, or in what it called, is its: the game's own nodes go on raising theirs as it waits.
+	if raised.any(func(e: Dictionary) -> bool: return e.type != "warning" and (path in str(e.where)
+			or (e.get("backtrace", []) as Array).any(func(frame: Variant) -> bool: return path in str(frame)))):
 		return {"error": "%s raised errors as it ran: see the errors above." % path}
-	return {"value": _to_json(value)}
+	if not box.has("value"):
+		return {"error": "%s didn't return within %s s: its run is still waiting, and gdh has stopped waiting for it."
+				% [path, seconds]}
+	return {"value": _to_json(box.value)}
+
+
+## Calls a script's run with the current scene and keeps what it returns in box.value, once it has (_eval_file).
+func _run_file(made: RefCounted, box: Dictionary) -> void:
+	box.value = await made.call(&"run", get_tree().current_scene)
 
 
 ## Error entries with the file a script came from where Godot names the script by its id ("gdscript://ID.gd"), as it

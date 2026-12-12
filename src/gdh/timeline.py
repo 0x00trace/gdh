@@ -198,7 +198,7 @@ const $ = (tag, cls, text) => { const el = document.createElement(tag); if (cls)
 
 function argsText(cmd, a) {
   if (!a) return "";
-  if (cmd === "eval") return a.expr || "";
+  if (cmd === "eval") return a.expr ?? (a.path ? `--file ${a.path}` : "");
   if (cmd === "step") {
     const bits = [String(a.frames ?? 1)];
     for (const e of a.events || []) {

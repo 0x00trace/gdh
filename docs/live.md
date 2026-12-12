@@ -296,8 +296,8 @@ gdh live eval --file sim.gd --session s
 
 The file is compiled as one of the game's scripts, so it names the game's `class_name` classes, its autoloads and the engine's singletons, as the game's own code does. It extends `RefCounted` and has `func run(scene)`, which gdh calls with the current scene. What `run` returns is printed as JSON (in `"value"` with `--json`), and what it printed comes back as `game:` lines, as for any command.
 
-- **Await.** `run` can be a coroutine: `await scene.get_tree().process_frame` lets a frame go by. While gdh holds the game, its nodes don't run in those frames; after `gdh live run`, they do. gdh answers no other command until `run` returns, and waits for it up to 30 minutes.
-- **Errors.** A file that doesn't compile, or raises an error as it runs, makes the command exit 1, with the error and its line in the file: `script: Invalid access to property or key 'missing' ... at /home/me/scratch/sim.gd:6 (run)`. Errors raised before the file ran are reported too, but don't fail it.
+- **Await.** `run` can be a coroutine: `await scene.get_tree().process_frame` lets a frame go by. While gdh holds the game, its nodes don't run in those frames; after `gdh live run`, they do. gdh answers no other command until `run` returns, and waits for it up to `--timeout S` seconds (30 minutes by default): one still waiting then (on a signal that never comes, say) fails the command, and the session takes commands again. A loop that never ends without awaiting can't be stopped: `gdh live restart` the session.
+- **Errors.** A file that doesn't compile, or raises an error as it runs, makes the command exit 1, with the error and its line in the file: `script: Invalid access to property or key 'missing' ... at /home/me/scratch/sim.gd:6 (run)`. Errors raised before the file ran, and those the game's own nodes raise while it waits, are reported too, but don't fail it: only an error in the file, or in a function it called, does.
 - **One instance.** With several instances it runs on `--instance K` (default 0), or on each with `--instance all`.
 
 ## Waiting and tracing
