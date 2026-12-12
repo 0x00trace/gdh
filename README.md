@@ -40,7 +40,7 @@ uv tool install git+https://github.com/0x00trace/gdh
 ```
 
 This puts `gdh` on your `PATH`, and `uv tool upgrade gdh` updates it. To install a release instead of the latest
-commit, name its tag: `uv tool install git+https://github.com/0x00trace/gdh@v0.4.0`.
+commit, name its tag: `uv tool install git+https://github.com/0x00trace/gdh@v0.5.0`.
 
 To work on gdh itself, clone the repo and run it there with `uv run gdh ...`.
 
