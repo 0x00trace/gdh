@@ -25,11 +25,30 @@ static func unknown_key(specs: Array) -> String:
 
 
 ## Sends a frame's events to the game, in order, with the display's pointer where they leave gdh's. They reach the
-## game when Godot next reads its input: before the next frame, as a player's do.
+## game when Godot next reads its input: before the next frame, as a player's do. A game that turns accumulated input
+## off has Godot apply each event the moment it's sent, on the frame that's ending, so its next frame would never see
+## it as just pressed or released: gdh's events wait in Godot's buffer all the same, and the game's setting is back
+## before its own input (a real mouse's motion) comes in. Two in a row that Godot would merge (a frame's mouse motions,
+## or a finger's drags) get a separator between them, so the game gets each, as it turned accumulation off to.
 func send(events: Array) -> void:
 	warp_pointer(events)
+	var accumulated := Input.is_using_accumulated_input()
+	Input.set_use_accumulated_input(true)
+	var last: InputEvent = null
 	for event in events:
+		if not accumulated and last != null and last.duplicate().accumulate(event):
+			Input.parse_input_event(_separator())
 		Input.parse_input_event(event)
+		last = event
+	Input.set_use_accumulated_input(accumulated)
+
+
+## An event that keeps two in Godot's input buffer from merging and that nothing sees: a gesture changes nothing Input
+## keeps, matches no action, and the display drops it, as it's for a window there isn't.
+static func _separator() -> InputEvent:
+	var separator := InputEventPanGesture.new()
+	separator.window_id = 1 << 30
+	return separator
 
 
 ## Where the injected pointer is (window coordinates) and which buttons it holds: a motion carries how far it moved

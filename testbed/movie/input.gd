@@ -3,7 +3,7 @@ extends Node2D
 ## button, which has the keyboard's focus, and a Start button that Play shows. Each frame the action went down or up on, and each frame after a press
 ## of a button, is printed ("input: down 31") and kept in `seen` ([[what, frame], ...]), so a test reads them from a
 ## movie's log or from a live session. `ticks` keeps what _physics_process saw the same way, by physics tick, and
-## `actions` each action event its _input was given ([[action, pressed], ...]).
+## `actions` each action event its _input was given ([[action, pressed], ...]), and `motions` how many mouse motions it was given.
 ## With "--low-processor" after "--", the game redraws only when something changed, as an application does.
 
 var frame := 0
@@ -11,6 +11,13 @@ var seen := []
 var tick := 0
 var ticks := []
 var actions := []
+var motions := 0
+## How many screen drags _input was given, and the class of each event the window was given that a player's input
+## never is (gdh's own, which it must keep to itself).
+var drags := 0
+var strays := []
+## Mouse motions to send in the next frame, from the game's own side (wiggle).
+var wiggles := 0
 var _down := false
 var _played := false
 var _started := false
@@ -43,6 +50,9 @@ func _ready() -> void:
 			start.visible = true)
 	start.pressed.connect(func() -> void: _started = true)
 	play.grab_focus()
+	get_window().window_input.connect(func(event: InputEvent) -> void:
+		if event is InputEventMIDI or event is InputEventGesture:
+			strays.append(event.get_class()))
 
 
 func _process(_delta: float) -> void:
@@ -61,6 +71,9 @@ func _process(_delta: float) -> void:
 	if _started:
 		_started = false
 		_note("start")
+	if wiggles > 0:
+		wiggle(wiggles)
+		wiggles = 0
 	lamp.color = Color(0.2, 1.0, 0.3) if down else Color(0.15, 0.15, 0.2)
 	tone.pitch_scale = 2.0 if down else 1.0
 
@@ -74,9 +87,25 @@ func drift(value: float) -> void:
 	Input.parse_input_event(motion)
 
 
+## Sends `count` mouse motions straight to Input, as the display sends a real mouse's: with accumulated input on,
+## Godot merges them into one; with it off, each reaches _input.
+func wiggle(count: int) -> void:
+	for i in count:
+		var motion := InputEventMouseMotion.new()
+		motion.position = Vector2(100 + i, 100)
+		motion.relative = Vector2(1, 0)
+		Input.parse_input_event(motion)
+
+
 func _input(event: InputEvent) -> void:
 	if event is InputEventAction:
 		actions.append([String(event.action), event.pressed])
+	elif event is InputEventMouseMotion:
+		motions += 1
+	elif event is InputEventScreenDrag:
+		drags += 1
+	elif event is InputEventMIDI:
+		actions.append(["midi", false])
 
 
 func _physics_process(_delta: float) -> void:
