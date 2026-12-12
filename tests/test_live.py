@@ -160,8 +160,7 @@ func run(scene):
 def noisy(arena, tmp_path):
     helper = tmp_path / "helper.gd"
     helper.write_text(HELPER)
-    live("eval", "--file", helper)
-    live("step", "1")  # (Noisy raises its first error)
+    live("eval", "--file", helper)  # (Noisy raises its errors in held frames too: no step, so the frame stays put)
     yield
     gdh("live", "eval", "scene.get_node('Noisy').free()", "--session", SESSION, check=False)
     gdh("live", "eval", "scene.remove_meta('helper')", "--session", SESSION, check=False)
