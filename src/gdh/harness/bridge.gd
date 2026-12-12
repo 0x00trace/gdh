@@ -221,7 +221,7 @@ func _poll_network() -> void:
 			newline = conn.buf.find(10)
 
 
-func _reply(conn: Dictionary, id: Variant, ok: bool, payload: Variant) -> void:
+func _reply(conn: Dictionary, id: Variant, ok: bool, payload: Variant, abandoned := false) -> void:
 	var reply := {
 		"id": id,
 		"ok": ok,
@@ -229,6 +229,8 @@ func _reply(conn: Dictionary, id: Variant, ok: bool, payload: Variant) -> void:
 		"held": _held,
 		"errors": errors.drain(),
 	}
+	if abandoned:
+		reply.abandoned = true  # (an eval --file that gdh stopped waiting for: _eval_file)
 	reply["result" if ok else "error"] = payload
 	if not _notes.is_empty():
 		reply.notes = _notes
@@ -295,7 +297,7 @@ func _handle(item: Dictionary) -> void:
 		"audio":
 			result = listener.command(args)
 		"eval":
-			result = _cmd_eval(args)
+			result = await _eval_file(args) if args.has("source") else _cmd_eval(args)
 		"run":
 			_set_held(false)
 			result = _status()
@@ -311,7 +313,7 @@ func _handle(item: Dictionary) -> void:
 		var other:
 			result = {"error": "Unknown command: %s" % other}
 	if result is Dictionary and result.has("error"):
-		_reply(item.conn, request.get("id"), false, result.error)
+		_reply(item.conn, request.get("id"), false, result.error, result.get("abandoned", false))
 	else:
 		_reply(item.conn, request.get("id"), true, result)
 	_last_request_ms = Time.get_ticks_msec()
@@ -734,6 +736,69 @@ func _cmd_eval(args: Dictionary) -> Dictionary:
 	if expression.has_execute_failed():
 		return {"error": "Evaluation failed: %s" % Expressions.explain(expression.get_error_text(), text, scene)}
 	return {"value": _to_json(value)}
+
+
+## args: source (a GDScript's text) and path (the file it came from, which may be outside the project). Compiles it as
+## one of the game's scripts, so it names the game's classes, autoloads and engine singletons, makes one (it extends
+## RefCounted) and calls its run(scene) with the current scene, awaiting it when it's a coroutine: frames go on while
+## it waits, held or running as gdh left the game. {"value": what run returned} as JSON, or {"error"} when it doesn't
+## compile or raises an error as it runs; the reply's errors say which, with the file's lines.
+func _eval_file(args: Dictionary) -> Dictionary:
+	var path := str(args.get("path", "script"))
+	var earlier := errors.drain()  # Raised before the script: kept apart, so they aren't blamed on it.
+	var script := GDScript.new()
+	script.source_code = str(args.source)
+	var err := script.reload()
+	if err != OK:
+		errors.restore(earlier + _named(errors.drain(), script, path))
+		return {"error": "%s didn't compile (%s): see the errors above." % [path, error_string(err)]}
+	# Only an error raised while the file's code is running, anywhere down from it, is its: the game's own nodes go on
+	# raising theirs as it waits. Godot names a script made from text by its id, so this run's are its own.
+	var id := "gdscript://%d.gd" % script.get_instance_id()
+	errors.watch(id)  # (from its making on: _init and its variables' initial values are the file's code too)
+	var made: Variant = script.new() if script.can_instantiate() else null
+	if not (made is RefCounted and (made as Object).has_method("run")):
+		if made is Object and not made is RefCounted:
+			(made as Object).free()
+		errors.watch("")
+		errors.restore(earlier + _named(errors.drain(), script, path))
+		return {"error": "%s needs func run(scene), in a script that extends RefCounted." % path}
+	# run goes on beside this, which waits for it up to args.timeout seconds: one that never returns (an await on a
+	# signal that never comes) gives the session back then. One that never ends without awaiting can't be stopped.
+	var box := {}
+	_run_file(made, box)
+	var seconds := float(args.get("timeout", 1800))
+	var deadline := Time.get_ticks_msec() + int(seconds * 1000.0)
+	while not box.has("value") and Time.get_ticks_msec() < deadline:
+		await _frame_done
+	var own := errors.watch("")
+	errors.restore(earlier + _named(errors.drain(), script, path))
+	# A run still waiting is abandoned, whatever else it did: it may go on changing the game, so the input log marks it
+	# and a replay refuses the session (restart.py).
+	var waiting := not box.has("value")
+	if own > 0:
+		return {"error": "%s raised errors as it ran: see the errors above." % path, "abandoned": waiting}
+	if waiting:
+		return {"error": "%s didn't return within %s s: its run is still waiting, and gdh has stopped waiting for it."
+				% [path, seconds], "abandoned": true}
+	return {"value": _to_json(box.value)}
+
+
+## Calls a script's run with the current scene and keeps what it returns in box.value, once it has (_eval_file).
+func _run_file(made: RefCounted, box: Dictionary) -> void:
+	box.value = await made.call(&"run", get_tree().current_scene)
+
+
+## Error entries with the file a script came from where Godot names the script by its id ("gdscript://ID.gd"), as it
+## does a script made from text, so its errors and backtraces point at the file's lines.
+static func _named(entries: Array[Dictionary], script: GDScript, path: String) -> Array[Dictionary]:
+	var id := "gdscript://%d.gd" % script.get_instance_id()
+	for entry in entries:
+		entry.where = str(entry.where).replace(id, path)
+		if entry.has("backtrace"):
+			entry.backtrace = (entry.backtrace as Array).map(func(frame: Variant) -> String:
+				return str(frame).replace(id, path))
+	return entries
 
 
 ## The input names and their values for expressions in text: [names, values]. "scene" is the second.

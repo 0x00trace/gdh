@@ -55,11 +55,16 @@ def starts_dir():
 def log_input(session, cmd, args, instance, replies):
     """Append a command that changed the game to the session's input log: one that every instance answered ok."""
     path = session.get("input_log")
-    if not path or cmd not in LOGGED or not all(r.get("ok") for r in replies):
+    # An eval --file that gdh stopped waiting for is kept too, marked, when every other instance answered ok: its run
+    # may go on changing the game, so a replay refuses the session (replay_plan).
+    abandoned = cmd == "eval" and any(r.get("abandoned") for r in replies)
+    if not path or cmd not in LOGGED or not all(r.get("ok") or r.get("abandoned") for r in replies):
         return
     if cmd == "eval" and args.get("peek"):  # (a check that only looks: run --until's)
         return
     entry = {"cmd": cmd, "args": args, "instance": instance, "frame": replies[0].get("frame", 0)}
+    if abandoned:
+        entry["abandoned"] = True
     if cmd == "step":
         result = replies[0].get("result", {})
         entry["ran"] = result.get("ran", result.get("frames", args.get("frames", 1)))
@@ -116,6 +121,11 @@ def replay_plan(entries):
             frame = before
         if entry["cmd"] in ("run", "pause"):
             continue
+        if entry.get("abandoned"):
+            raise live.LiveError(
+                f"The session can't be replayed or saved as a scenario: its eval --file of "
+                f"{entry['args'].get('path', 'a script')} didn't return within its timeout, and its run may have gone "
+                f"on changing the game, which a replay can't repeat. Start the session again without it.")
         plan.append((entry["cmd"], replay_args(entry) if entry["cmd"] == "step" else entry["args"],
                      entry.get("instance", 0)))
         frame = max(frame, entry["frame"])
@@ -156,8 +166,7 @@ def replay(session, entries, source):
     began = time.monotonic()
     frame = 0
     for number, (cmd, args, instance) in enumerate(plan, 1):
-        frames = args.get("frames", 0) if cmd == "step" else 0
-        reply = live.call(session, cmd, args, instance=instance, timeout=max(300, 2 * frames))
+        reply = live.call(session, cmd, args, instance=instance, timeout=live.reply_timeout(cmd, args))
         for part in reply.get("instances", [reply]):
             live.problems({"errors": part.get("errors", [])}, "replay: ")
             live.count_errors(part)
@@ -364,6 +373,8 @@ def cmd_restart(args):
     record = read_record(args.session)
     log = Path(record["log"])
     entries = read_log(log)[1] if args.replay else None
+    if entries is not None:
+        replay_plan(entries)  # (a log a replay can't repeat is refused now, before the session it came from stops)
     # The new start begins a new log: the one it had stays beside it.
     kept = log.with_name(f"{log.stem}-before-restart{log.suffix}")
     if log.is_file():

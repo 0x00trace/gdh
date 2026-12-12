@@ -1357,14 +1357,32 @@ def cmd_tree(args):
 
 
 def cmd_eval(args):
+    if (args.expr is None) == (args.file is None):
+        raise SystemExit("gdh: live eval takes an expression or --file FILE, not both" if args.file
+                         else "gdh: live eval takes an expression, or --file FILE")
     session = load_session(args.session)
-    reply = call(session, "eval", {"expr": args.expr}, instance=args.instance)
+    if args.file is None:
+        reply = call(session, "eval", {"expr": args.expr}, instance=args.instance)
+    else:
+        path = Path(args.file).resolve()
+        try:
+            source = path.read_text()
+        except OSError as e:
+            raise SystemExit(f"gdh: can't read {args.file}: {e.strerror}")
+        # (a file's run can await frames, or simulate a lot: it has longer than an expression to answer)
+        request = {"source": source, "path": str(path), "timeout": args.timeout}
+        reply = call(session, "eval", request, instance=args.instance, timeout=reply_timeout("eval", request))
     result = report(reply, args.json)
     if not args.json:
         for prefix, r in each(reply, result):
             print(f"{prefix}{json.dumps(r['value'])}")
     return 0
 
+
+# The most seconds the game waits for an eval --file's script to return when --timeout doesn't say, and the seconds
+# the client gives it on top, to answer.
+EVAL_FILE_TIMEOUT = 1800
+EVAL_FILE_MARGIN = 60
 
 # The most seconds `run --until` lets the game run when --seconds doesn't say, and the seconds between its checks.
 RUN_MOST = 30.0
@@ -1499,9 +1517,17 @@ def cmd_pipe(args):
 
 
 def reply_timeout(cmd, args):
-    """How long a request waits for its reply, in seconds: a step's grows with its frames, as `gdh live step`'s does."""
-    frames = args.get("frames") if isinstance(args, dict) else None
-    return max(300, 2 * int(frames)) if cmd == "step" and isinstance(frames, (int, float)) else 300
+    """How long a request waits for its reply, in seconds: a step's grows with its frames, as `gdh live step`'s does,
+    and an eval --file's script has its timeout (the game's wait for it) and a margin."""
+    if not isinstance(args, dict):
+        return 300
+    frames = args.get("frames")
+    if cmd == "step" and isinstance(frames, (int, float)):
+        return max(300, 2 * int(frames))
+    if cmd == "eval" and "source" in args:
+        timeout = args.get("timeout")
+        return (timeout if isinstance(timeout, (int, float)) else EVAL_FILE_TIMEOUT) + EVAL_FILE_MARGIN
+    return 300
 
 
 def session_alive(session):
@@ -1963,8 +1989,14 @@ def add_parsers(sub):
     p.add_argument("--zoom", type=float, help="2D: the zoom (2 is twice as close; default 1)")
     p.add_argument("--release", action="store_true", help="Free gdh's camera: the game's camera is current again")
 
-    p = command("eval", cmd_eval, "Evaluate a Godot expression against the current scene", instance=one)
-    p.add_argument("expr", help="e.g. \"get_node('Player').position\" (inputs: scene, tree, root)")
+    p = command("eval", cmd_eval, "Evaluate a Godot expression against the current scene, or run a GDScript file",
+                instance=one)
+    p.add_argument("expr", nargs="?", help="e.g. \"get_node('Player').position\" (inputs: scene, tree, root)")
+    p.add_argument("--file", metavar="FILE",
+                   help="Run a GDScript file kept anywhere (extends RefCounted, func run(scene)) inside the game, "
+                        "with its classes and autoloads; prints what run returns, as JSON")
+    p.add_argument("--timeout", type=float, default=EVAL_FILE_TIMEOUT, metavar="S",
+                   help=f"With --file: fail if run hasn't returned after S seconds (default {EVAL_FILE_TIMEOUT})")
 
     p = command("run", cmd_run, "Let every instance run in real time: until pause, for --seconds, or until --until holds",
                 instance=one)

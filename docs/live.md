@@ -242,6 +242,7 @@ Every position `gdh` accepts or reports is in screenshot pixels: clicks, the `sc
 | `find [TEXT] [--name P] [--class C]` | The nodes that show on screen and match, each with its box (above) |
 | `camera --view ... \| --release` | Look through gdh's own camera, or give the game its view back (above) |
 | `eval EXPR` | A Godot Expression, which isn't GDScript ([below](#what-an-expression-cant-do)). The base is the current scene. `scene`, `tree`, `root`, each autoload by name, the engine's singletons (`OS`, `Engine`, `Input`, `Time`, `RenderingServer` and the rest) and each GDScript global class by its `class_name` (its constants, static functions and static vars: `Rules.MAX_SPEED`, `Rules.speed_at(3)`) are also available, and so are GDScript's `load`, `preload`, `len` and `range`. |
+| `eval --file FILE` | Runs a GDScript file kept anywhere (a scratch folder, say) inside the game, with its classes, autoloads and scene tree, and prints what its `run(scene)` returns, as JSON ([below](#a-script-file-eval---file)). |
 | `status` | Game frame, held or running, scene, image and window size, nodes that run while held, processes the game spawned |
 | `record N [--out DIR]` | N frames stepped and each saved as `DIR/frame-0000.png` on, for `gdh measure` |
 | `measure KIND [--frames N]` | The same, measured: flicker, shimmer, jitter, black, crush or line ([measure.md](measure.md)) |
@@ -263,14 +264,41 @@ Screenshots go to `./captures/live/<session>/shots/`, or to `--out` if given. Th
 `eval`, `--until`, `--trace` and a scenario's checks take one Godot Expression: names, calls, indexing, operators and literals, as in GDScript, but no statements, no lambdas and no `x if c else y`. These fail with an error:
 
 - `=`, `+=` and the other assignments (`Expected '='`). Call a setter instead: `get_node('Door').set('locked', false)`.
-- `var`, `return`, `await`, `if` and `for` blocks (`Invalid named index 'var'`), and `;` between two expressions. Run several `eval`s, or put the steps in a method on a [debug autoload](#a-debug-autoload) and call that.
-- A lambda, such as `[1, 2].map(func(x): return x * 2)`. Give the debug autoload a method that does it.
+- `var`, `return`, `await`, `if` and `for` blocks (`Invalid named index 'var'`), and `;` between two expressions. Run several `eval`s, put the steps in a [script file](#a-script-file-eval---file), or put them in a method on a [debug autoload](#a-debug-autoload) and call that.
+- A lambda, such as `[1, 2].map(func(x): return x * 2)`. Use a [script file](#a-script-file-eval---file), or give the debug autoload a method that does it.
 - GDScript's own functions, other than `load`, `preload`, `len` and `range`, which gdh adds. An Expression has Godot's global functions (`str`, `abs`, `clamp`, `lerp` and the rest) but not GDScript's, so `is_instance_of(...)` or `Color8(...)` fails with `'is_instance_of' isn't a method of the scene's root`. A bare `load(...)` reaches the scene's own `load` method if it has one, as before gdh added these.
 
 These don't fail but give the wrong value, as Godot stops reading at the end of the first whole expression and drops the rest without an error:
 
 - `x if c else y` is `x`, whatever `c` is. Index with the condition instead, `[y, x][int(c)]` (both are evaluated), or give the debug autoload a method.
 - `1 2` is 1.
+
+### A script file: `eval --file`
+
+When a check needs loops, functions or variables, put it in a GDScript file, kept anywhere, and run it inside the game:
+
+```gdscript
+# sim.gd, in a scratch folder
+extends RefCounted
+
+func run(scene):
+	var wins := 0
+	for i in 1000:
+		if Fight.new(Catalog.roll(i)).resolve().won:   # the game's own classes, no @tool needed
+			wins += 1
+	print("simulated 1000 fights")
+	return {"wins": wins, "level": GameState.level}
+```
+
+```sh
+gdh live eval --file sim.gd --session s
+```
+
+The file is compiled as one of the game's scripts, so it names the game's `class_name` classes, its autoloads and the engine's singletons, as the game's own code does. It extends `RefCounted` and has `func run(scene)`, which gdh calls with the current scene. What `run` returns is printed as JSON (in `"value"` with `--json`), and what it printed comes back as `game:` lines, as for any command.
+
+- **Await.** `run` can be a coroutine: `await scene.get_tree().process_frame` lets a frame go by. While gdh holds the game, its nodes don't run in those frames; after `gdh live run`, they do. gdh answers no other command until `run` returns, and waits for it up to `--timeout S` seconds (30 minutes by default): one still waiting then (on a signal that never comes, say) fails the command, and the session takes commands again. A loop that never ends without awaiting can't be stopped: `gdh live restart` the session. The input log marks a run gdh stopped waiting for, as it may go on changing the game in ways a replay can't repeat: `restart --replay` and `save-scenario` refuse that session, saying why.
+- **Errors.** A file that doesn't compile, or raises an error as it runs, makes the command exit 1, with the error and its line in the file: `script: Invalid access to property or key 'missing' ... at /home/me/scratch/sim.gd:6 (run)`. Errors raised before the file ran, and those the game's own nodes raise while it waits, are reported too, but don't fail it: only an error in the file, or in a function it called, does.
+- **One instance.** With several instances it runs on `--instance K` (default 0), or on each with `--instance all`.
 
 ## Waiting and tracing
 
