@@ -151,6 +151,7 @@ Environment variables:
 gdh live start --project path/to/game
 gdh live step 30 --hold ui_right --shot
 gdh live eval "get_node('Player').position"
+gdh live eval --file sim.gd          # a GDScript file kept anywhere, run with the game's classes
 gdh live stop
 ```
 

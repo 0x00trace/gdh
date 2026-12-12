@@ -15,7 +15,7 @@ PLAY (one session per task, a name of your own; always stop it)
   gdh live step 30 --hold ui_right --session S               exactly 30 frames, then held
   gdh live step --until "EXPR" --max 1200 --session S        wait for it; exit 1 with the last value
   gdh live step 120 --trace "EXPR" --trace-chart F.png --session S   a value per frame, and charted
-  gdh live eval "[EXPR, EXPR]" --session S                   several values in one call
+  gdh live eval "[EXPR, EXPR]" --session S                   several values in one call (--file F.gd: a script)
   gdh live find TEXT --session S                             visible nodes showing TEXT, with boxes
   gdh live pick X,Y [X,Y...] --session S                     what's drawn at a pixel: node, texture, surface
   gdh live snapshot [PATH] --session S                       the UI on screen as text, with states
