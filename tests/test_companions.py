@@ -62,7 +62,10 @@ def test_input_goes_to_the_instance_named(pair):
 
 def test_a_hold_is_let_go_by_its_event(pair):
     live("step", "5", "--hold", "ui_right")
-    # Released as the step ends: a node that tracks its keys by their events sees it go, though the game is held.
+    # Released as the step ends, the release reaches the game before its next frame: a node that tracks its keys by
+    # their events sees it go then.
+    assert live("eval", "right_down")["result"]["value"] is True
+    live("step", "1")
     assert live("eval", "right_down")["result"]["value"] is False
     live("step", "5", "--press", "ui_right")
     assert live("eval", "right_down")["result"]["value"] is True
@@ -89,7 +92,8 @@ def test_until_is_checked_on_the_instance_named_and_stops_every_instance_togethe
     assert [a[0] - b[0] for a, b in zip(after, before)] == [0, 7]
     until = reply["instances"][1]["result"]["until"]
     assert until["met"] and until["checks"] == 7
-    # Stopped early, the hold is still let go, as a step of one instance lets it go.
+    # Stopped early, the hold is still let go, as a step of one instance lets it go: on the game's next frame.
+    live("step", "1")
     assert live("eval", "right_down", "--instance", "1")["result"]["value"] is False
 
 

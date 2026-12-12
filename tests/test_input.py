@@ -56,8 +56,11 @@ def test_ctrl_and_the_wheel_zoom_the_map(devices):
     assert value("zoom") == zoom  # (the wheel alone doesn't zoom)
     live("step", "2", "--wheel", "up:2", "--wheel-at", "900,230", "--mod", "ctrl")
     assert value("zoom") == pytest.approx(zoom * 1.25 ** 2)
-    # Each notch carries Ctrl, and the Ctrl key is down while it turns; let go at the step's end.
+    # Each notch carries Ctrl, and the Ctrl key is down while it turns; let go at the step's end, it's up from the
+    # game's next frame.
     assert value("wheel.slice(-2)") == [[4, True, True]] * 2
+    assert value("Input.is_key_pressed(OS.find_keycode_from_string('Ctrl'))") is True
+    live("step", "1")
     assert value("Input.is_key_pressed(OS.find_keycode_from_string('Ctrl'))") is False
     assert value(LIST) == 0
 
@@ -66,6 +69,7 @@ def test_a_key_with_its_modifiers_reaches_the_input_map(devices):
     saves = value("saves")
     seen = value("keys.size()")
     live("step", "3", "--tap", "key:ctrl+s")
+    live("step", "1")  # (what a step lets go as it ends reaches the game before its next frame)
     assert value("saves") == saves + 1
     assert value(f"keys.slice({seen})") == [["Ctrl", True, False, False], ["S", True, True, False],
                                             ["S", False, True, False], ["Ctrl", False, False, False]]
@@ -73,6 +77,7 @@ def test_a_key_with_its_modifiers_reaches_the_input_map(devices):
     assert value("saves") == saves + 1  # (S alone isn't save)
     seen = value("keys.size()")
     live("step", "3", "--tap", "key:a", "--mod", "shift")
+    live("step", "1")
     assert value(f"keys.slice({seen})") == [["Shift", True, False, False], ["A", True, False, True],
                                             ["A", False, False, True], ["Shift", False, False, False]]
 
@@ -111,6 +116,7 @@ def test_a_touch_taps_and_stands_in_for_the_mouse(devices):
 def test_fingers_drag_together(devices):
     touches, drags = value("[touches.size(), drags.size()]")
     live("step", "5", "--touch-drag", "300,600:400,600", "--touch-drag", "900,600:800,650")
+    live("step", "1")  # (the fingers lift as the step ends: the game has it on its next frame)
     assert value(f"touches.slice({touches})") == [[0, True, 300, 600], [1, True, 900, 600],
                                                   [0, False, 400, 600], [1, False, 800, 650]]
     moved = value(f"drags.slice({drags})")
@@ -316,9 +322,22 @@ def test_a_click_by_text_after_a_click_let_go_as_its_step_ended_lands(lamp):
     lamp("step", "1")
     lamp("step", "1", "--click-text", "Play")
     reply = lamp("step", "5", "--click-text", "Start")
-    assert "in a frame of its own" in json.dumps(reply)
-    # The frames a movie gives the same clicks with that frame in the step before: "2 --click-text Play".
-    assert read(lamp, "seen") == [["play", 3], ["start", 5]]
+    assert "went to the game at once" in json.dumps(reply)
+    assert [e[0] for e in read(lamp, "seen")] == ["play", "start"]
+
+
+def test_a_click_at_a_pixel_after_a_click_let_go_as_its_step_ended_lets_the_first_press(lamp):
+    lamp("step", "1")
+    lamp("step", "1", "--click-text", "Play")
+    lamp("step", "3", "--click", "10,10")  # (checking what takes this click moves the pointer off Play)
+    assert [e[0] for e in read(lamp, "seen")] == ["play"]
+
+
+def test_a_click_by_text_that_fails_after_a_release_runs_no_frame(lamp):
+    lamp("step", "5", "--hold", "ui_right")
+    proc = gdh("live", "step", "5", "--click-text", "Nope", "--session", HOLD, check=False)
+    assert proc.returncode == 1
+    assert read(lamp, "frame") == 5
 
 
 def test_a_step_of_no_frames_leaves_the_release_for_the_next_frame(lamp):

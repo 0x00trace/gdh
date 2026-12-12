@@ -346,7 +346,7 @@ func _set_held(held: bool) -> void:
 func _cmd_step(args: Dictionary) -> Dictionary:
 	if not _carried.is_empty() and args.get("events", []).any(func(spec: Variant) -> bool:
 			return spec is Dictionary and spec.has("on")):
-		await _settle_carried()
+		_settle_carried()
 	var aimed: Variant = input.aim(args.get("events", []))
 	if aimed is String:
 		return {"error": aimed}
@@ -461,16 +461,18 @@ func _cmd_step(args: Dictionary) -> Dictionary:
 
 
 ## A click by text or node is aimed at what the game shows, so the input the last step let go as it ended (a click's
-## release, which presses a Button) reaches the game first, in a frame of its own.
+## release, which presses a Button) goes to the game at once, before it's aimed, in no frame of its own: every instance
+## of a session stays on the same frame, and a step that then fails has run nothing. The game reads it in the frame
+## that is over, so is_action_just_released doesn't see it.
 func _settle_carried() -> void:
 	var was_held := _held
 	_set_held(false)
 	input.send(_carried)
 	_carried = []
-	await _frame_done
+	Input.flush_buffered_events()
 	_set_held(was_held)
-	_notes.append("The input the last step let go as it ended went to the game first, in a frame of its own, so this "
-			+ "step's click is aimed at what it shows.")
+	_notes.append("The input the last step let go as it ended went to the game at once, so this step's click is aimed "
+			+ "at what it did; is_action_just_released doesn't see it.")
 
 
 ## gdh starts the game with V-Sync off, so steps run as fast as the GPU goes. On the GPU
