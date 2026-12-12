@@ -26,15 +26,22 @@ static func unknown_key(specs: Array) -> String:
 
 ## Sends a frame's events to the game, in order, with the display's pointer where they leave gdh's. They reach the
 ## game when Godot next reads its input: before the next frame, as a player's do. A game that turns accumulated input
-## off has Godot apply each event the moment it's sent, on the frame that's ending, so its next frame never sees it as
-## just pressed or released: gdh's events are buffered all the same, and the game's setting is back on before its own
-## input (a real mouse's motion) comes in.
+## off has Godot apply each event the moment it's sent, on the frame that's ending, so its next frame would never see
+## it as just pressed or released: gdh's events wait in Godot's buffer all the same, with a separator between two
+## motions so they aren't merged into one (what the game turned accumulation off to avoid), and the game's setting is
+## back before its own input (a real mouse's motion) comes in.
 func send(events: Array) -> void:
 	warp_pointer(events)
 	var accumulated := Input.is_using_accumulated_input()
 	Input.set_use_accumulated_input(true)
+	var last: InputEvent = null
 	for event in events:
+		if not accumulated and last is InputEventMouseMotion and event is InputEventMouseMotion:
+			var separator := InputEventMIDI.new()
+			separator.set_meta(&"gdh_separator", true)
+			Input.parse_input_event(separator)
 		Input.parse_input_event(event)
+		last = event
 	Input.set_use_accumulated_input(accumulated)
 
 
@@ -238,6 +245,9 @@ func warp_pointer(events: Array) -> void:
 ## _input reaches the nodes last in the tree first, and this one comes after the game's, so it sees each event before
 ## the game does.
 func _input(event: InputEvent) -> void:
+	if event is InputEventMIDI and event.has_meta(&"gdh_separator"):
+		get_viewport().set_input_as_handled()  # (send's, between two motions: the game's nodes never see it)
+		return
 	if _taking_echo and event is InputEventMouseMotion:
 		_echoes += 1
 		get_viewport().set_input_as_handled()

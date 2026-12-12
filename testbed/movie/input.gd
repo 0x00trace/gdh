@@ -95,6 +95,8 @@ func _input(event: InputEvent) -> void:
 		actions.append([String(event.action), event.pressed])
 	elif event is InputEventMouseMotion:
 		motions += 1
+	elif event is InputEventMIDI:
+		actions.append(["midi", false])
 
 
 func _physics_process(_delta: float) -> void:
