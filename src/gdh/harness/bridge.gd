@@ -221,7 +221,7 @@ func _poll_network() -> void:
 			newline = conn.buf.find(10)
 
 
-func _reply(conn: Dictionary, id: Variant, ok: bool, payload: Variant) -> void:
+func _reply(conn: Dictionary, id: Variant, ok: bool, payload: Variant, abandoned := false) -> void:
 	var reply := {
 		"id": id,
 		"ok": ok,
@@ -229,6 +229,8 @@ func _reply(conn: Dictionary, id: Variant, ok: bool, payload: Variant) -> void:
 		"held": _held,
 		"errors": errors.drain(),
 	}
+	if abandoned:
+		reply.abandoned = true  # (an eval --file that gdh stopped waiting for: _eval_file)
 	reply["result" if ok else "error"] = payload
 	if not _notes.is_empty():
 		reply.notes = _notes
@@ -311,7 +313,7 @@ func _handle(item: Dictionary) -> void:
 		var other:
 			result = {"error": "Unknown command: %s" % other}
 	if result is Dictionary and result.has("error"):
-		_reply(item.conn, request.get("id"), false, result.error)
+		_reply(item.conn, request.get("id"), false, result.error, result.get("abandoned", false))
 	else:
 		_reply(item.conn, request.get("id"), true, result)
 	_last_request_ms = Time.get_ticks_msec()
@@ -750,6 +752,9 @@ func _eval_file(args: Dictionary) -> Dictionary:
 	if err != OK:
 		errors.restore(earlier + _named(errors.drain(), script, path))
 		return {"error": "%s didn't compile (%s): see the errors above." % [path, error_string(err)]}
+	# Only an error raised while the file's code is running, anywhere down from it, is its: the game's own nodes go on
+	# raising theirs as it waits. Godot names a script made from text by its id, so this run's are its own.
+	var id := "gdscript://%d.gd" % script.get_instance_id()
 	var made: Variant = script.new() if script.can_instantiate() else null
 	if not (made is RefCounted and (made as Object).has_method("run")):
 		if made is Object and not made is RefCounted:
@@ -759,20 +764,20 @@ func _eval_file(args: Dictionary) -> Dictionary:
 	# run goes on beside this, which waits for it up to args.timeout seconds: one that never returns (an await on a
 	# signal that never comes) gives the session back then. One that never ends without awaiting can't be stopped.
 	var box := {}
+	errors.watch(id)
 	_run_file(made, box)
 	var seconds := float(args.get("timeout", 1800))
 	var deadline := Time.get_ticks_msec() + int(seconds * 1000.0)
 	while not box.has("value") and Time.get_ticks_msec() < deadline:
 		await _frame_done
-	var raised := _named(errors.drain(), script, path)
-	errors.restore(earlier + raised)
-	# Only an error in the file, or in what it called, is its: the game's own nodes go on raising theirs as it waits.
-	if raised.any(func(e: Dictionary) -> bool: return e.type != "warning" and (path in str(e.where)
-			or (e.get("backtrace", []) as Array).any(func(frame: Variant) -> bool: return path in str(frame)))):
+	var own := errors.watch("")
+	errors.restore(earlier + _named(errors.drain(), script, path))
+	if own > 0:
 		return {"error": "%s raised errors as it ran: see the errors above." % path}
 	if not box.has("value"):
+		# (abandoned: the input log keeps it, so a replay runs it too, as it may have changed the game already)
 		return {"error": "%s didn't return within %s s: its run is still waiting, and gdh has stopped waiting for it."
-				% [path, seconds]}
+				% [path, seconds], "abandoned": true}
 	return {"value": _to_json(box.value)}
 
 

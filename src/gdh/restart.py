@@ -55,11 +55,15 @@ def starts_dir():
 def log_input(session, cmd, args, instance, replies):
     """Append a command that changed the game to the session's input log: one that every instance answered ok."""
     path = session.get("input_log")
-    if not path or cmd not in LOGGED or not all(r.get("ok") for r in replies):
+    # An eval --file that gdh stopped waiting for is kept too, marked: its run may have changed the game already.
+    abandoned = cmd == "eval" and any(r.get("abandoned") for r in replies)
+    if not path or cmd not in LOGGED or not all(r.get("ok") or abandoned for r in replies):
         return
     if cmd == "eval" and args.get("peek"):  # (a check that only looks: run --until's)
         return
     entry = {"cmd": cmd, "args": args, "instance": instance, "frame": replies[0].get("frame", 0)}
+    if abandoned:
+        entry["abandoned"] = True
     if cmd == "step":
         result = replies[0].get("result", {})
         entry["ran"] = result.get("ran", result.get("frames", args.get("frames", 1)))
@@ -116,8 +120,10 @@ def replay_plan(entries):
             frame = before
         if entry["cmd"] in ("run", "pause"):
             continue
-        plan.append((entry["cmd"], replay_args(entry) if entry["cmd"] == "step" else entry["args"],
-                     entry.get("instance", 0)))
+        args = replay_args(entry) if entry["cmd"] == "step" else entry["args"]
+        if entry.get("abandoned"):
+            args = {**args, "abandoned": True}  # (the bridge doesn't read it: the replay and save-scenario do)
+        plan.append((entry["cmd"], args, entry.get("instance", 0)))
         frame = max(frame, entry["frame"])
     return plan, frame
 
@@ -160,7 +166,7 @@ def replay(session, entries, source):
         for part in reply.get("instances", [reply]):
             live.problems({"errors": part.get("errors", [])}, "replay: ")
             live.count_errors(part)
-        if not reply.get("ok"):
+        if not reply.get("ok") and not (args.get("abandoned") and reply.get("abandoned")):
             raise live.LiveError(f"The replay of {source} stopped at its request {number} of {len(plan)} ({cmd} at "
                                  f"frame {frame}): {reply.get('error', 'it failed')}. The session runs, held there.")
         frame = reply.get("frame", reply.get("instances", [{}])[0].get("frame", frame))

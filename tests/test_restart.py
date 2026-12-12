@@ -161,6 +161,24 @@ def test_save_scenario_keeps_an_eval_file(tmp_path):
         gdh("live", "stop", "--session", name)
 
 
+def test_a_replay_runs_an_eval_file_that_gave_up_waiting_too(tmp_path):
+    name = f"{SESSION}-abandoned"
+    start(name, tmp_path / "a")
+    try:
+        script = tmp_path / "spawn.gd"
+        script.write_text("extends RefCounted\n\nfunc run(scene):\n\tscene.distance = 777.0\n"
+                          "\tawait scene.get_tree().create_timer(3600).timeout\n")
+        proc = gdh("live", "eval", "--file", script, "--timeout", "1", "--session", name, check=False)
+        assert proc.returncode != 0 and "didn't return" in proc.stderr
+        live(name, "step", "3")
+        gdh("live", "restart", "--session", name, "--replay")
+        assert value(name, "distance") >= 777.0
+        saved = run("live", "save-scenario", "--session", name, tmp_path / "s.scenario.json")
+        assert saved.returncode != 0 and "didn't return" in saved.stderr
+    finally:
+        gdh("live", "stop", "--session", name)
+
+
 def test_a_replay_steps_the_frames_each_step_ran():
     from gdh.restart import replay_plan
     press, release = {"action": "a", "pressed": True}, {"action": "a", "pressed": False}

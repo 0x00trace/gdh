@@ -132,10 +132,73 @@ def test_eval_file_whose_run_never_returns_gives_the_session_back(arena, tmp_pat
 def test_eval_file_that_raises_an_error_after_it_waits_fails(arena, tmp_path):
     late = tmp_path / "late.gd"
     reply = file_request(late, "extends RefCounted\n\nfunc run(scene):\n"
-                               "\tawait scene.get_tree().process_frame\n\tvar d := {}\n\treturn d.missing.size()\n",
-                         timeout=10)
+                               "\tawait scene.get_tree().process_frame\n\tvar d := {}\n\treturn d.missing.size()\n")
     assert not reply["ok"] and "raised errors" in reply["error"]
     assert value("1 + 1") == 2
+
+
+# A helper made from text, kept on the scene as meta "helper": fail() raises an error from one place, deep(n) from
+# n calls down. A game node "Noisy" calls fail() every frame, even while held.
+HELPER = '''extends RefCounted
+
+func run(scene):
+	var h := GDScript.new()
+	h.source_code = "extends RefCounted\\nfunc fail():\\n\\tpush_error(\\"helper failed\\")\\nfunc deep(n):\\n\\tif n == 0:\\n\\t\\tscene_missing()\\n\\telse:\\n\\t\\tdeep(n - 1)\\nfunc scene_missing():\\n\\tpush_error(\\"deep failed\\")\\n"
+	h.reload()
+	scene.set_meta("helper", h.new())
+	var s := GDScript.new()
+	s.source_code = "extends Node\\nfunc _process(_d):\\n\\tget_parent().get_meta(\\"helper\\").fail()\\n"
+	s.reload()
+	var n: Node = s.new()
+	n.name = "Noisy"
+	n.process_mode = Node.PROCESS_MODE_ALWAYS
+	scene.add_child(n)
+'''
+
+
+@pytest.fixture
+def noisy(arena, tmp_path):
+    helper = tmp_path / "helper.gd"
+    helper.write_text(HELPER)
+    live("eval", "--file", helper)
+    live("step", "1")  # (Noisy raises its first error)
+    yield
+    gdh("live", "eval", "scene.get_node('Noisy').free()", "--session", SESSION, check=False)
+    gdh("live", "eval", "scene.remove_meta('helper')", "--session", SESSION, check=False)
+
+
+def test_eval_file_fails_on_its_own_error_when_the_game_raised_the_same_one_first(noisy, tmp_path):
+    same = tmp_path / "same.gd"
+    same.write_text("extends RefCounted\n\nfunc run(scene):\n\tscene.get_meta('helper').fail()\n\treturn 1\n")
+    proc = gdh("live", "eval", "--file", same, "--session", SESSION, check=False)
+    assert proc.returncode != 0 and "raised errors" in proc.stderr
+
+
+def test_eval_file_fails_on_an_error_many_calls_down(noisy, tmp_path):
+    deep = tmp_path / "deep.gd"
+    deep.write_text("extends RefCounted\n\nfunc run(scene):\n\tscene.get_meta('helper').deep(15)\n\treturn 1\n")
+    proc = gdh("live", "eval", "--file", deep, "--session", SESSION, check=False)
+    assert proc.returncode != 0 and "raised errors" in proc.stderr
+
+
+def test_eval_file_sent_without_a_path_isnt_blamed_for_the_games_errors(noisy, tmp_path):
+    from gdh import live as client
+    instance = client.instances(client.load_session(SESSION))[0]
+    reply = client.request(instance, "eval", {"source": "extends RefCounted\n\nfunc run(scene):\n"
+                                                        "\tawait scene.get_tree().process_frame\n\treturn 1\n"},
+                           timeout=30)
+    assert reply["ok"], reply
+
+
+def test_eval_file_isnt_blamed_for_an_earlier_run_of_the_same_file(arena, tmp_path):
+    again = tmp_path / "again.gd"
+    again.write_text("extends RefCounted\n\nfunc run(scene):\n"
+                     "\tawait scene.get_tree().create_timer(1.5).timeout\n\tvar d := {}\n\treturn d.missing\n")
+    assert not file_request(again, again.read_text(), timeout=0.5)["ok"]  # (it gives up; the run waits on)
+    again.write_text("extends RefCounted\n\nfunc run(scene):\n"
+                     "\tawait scene.get_tree().create_timer(2.0).timeout\n\treturn 'second'\n")
+    reply = file_request(again, again.read_text())
+    assert reply["ok"] and reply["result"]["value"] == "second", reply
 
 
 def test_an_eval_file_request_waits_as_long_as_gdh_live_eval_file_does():

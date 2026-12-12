@@ -19,6 +19,9 @@ var _mutex := Mutex.new()
 var _head: Array[Dictionary] = []
 var _tail: Array[Dictionary] = []
 var _cut := 0
+## The script watch names (by the file Godot gives it in a backtrace), and how many errors it has raised since.
+var _watched := ""
+var _watched_count := 0
 
 
 func _log_error(function: String, file: String, line: int, code: String, rationale: String,
@@ -30,6 +33,8 @@ func _log_error(function: String, file: String, line: int, code: String, rationa
 	}
 	var key := "%s|%s|%s" % [entry.type, entry.message, entry.where]
 	_mutex.lock()
+	if not _watched.is_empty() and entry.type != "warning" and _raised_in(_watched, backtraces):
+		_watched_count += 1
 	if _index.has(key):
 		_entries[_index[key]].count += 1
 	else:
@@ -40,6 +45,26 @@ func _log_error(function: String, file: String, line: int, code: String, rationa
 		_index[key] = _entries.size()
 		_entries.append(entry)
 	_mutex.unlock()
+
+
+## Counts the errors raised from now on with `file` anywhere in their script backtrace, each one as it's raised, with no
+## limit on the frames, until watch is called again ("" for none). Returns the count for the file watched until now.
+func watch(file: String) -> int:
+	_mutex.lock()
+	var count := _watched_count
+	_watched = file
+	_watched_count = 0
+	_mutex.unlock()
+	return count
+
+
+static func _raised_in(file: String, backtraces: Array[ScriptBacktrace]) -> bool:
+	for backtrace in backtraces:
+		if backtrace != null:
+			for i in backtrace.get_frame_count():
+				if backtrace.get_frame_file(i) == file:
+					return true
+	return false
 
 
 ## The first script backtrace's frames, innermost first: "res://player.gd:42 in _physics_process". gdh's own
