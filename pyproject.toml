@@ -6,7 +6,7 @@ readme = "README.md"
 license = "MIT"
 license-files = ["LICENSE"]
 authors = [
-    { name = "Steven Mosley", email = "34114851+astrosteveo@users.noreply.github.com" }
+    { name = "Steven Mosley", email = "34114851+0x00trace@users.noreply.github.com" }
 ]
 requires-python = ">=3.11"
 dependencies = [
