@@ -25,11 +25,17 @@ static func unknown_key(specs: Array) -> String:
 
 
 ## Sends a frame's events to the game, in order, with the display's pointer where they leave gdh's. They reach the
-## game when Godot next reads its input: before the next frame, as a player's do.
+## game when Godot next reads its input: before the next frame, as a player's do. A game that turns accumulated input
+## off has Godot apply each event the moment it's sent, on the frame that's ending, so its next frame never sees it as
+## just pressed or released: gdh's events are buffered all the same, and the game's setting is back on before its own
+## input (a real mouse's motion) comes in.
 func send(events: Array) -> void:
 	warp_pointer(events)
+	var accumulated := Input.is_using_accumulated_input()
+	Input.set_use_accumulated_input(true)
 	for event in events:
 		Input.parse_input_event(event)
+	Input.set_use_accumulated_input(accumulated)
 
 
 ## Where the injected pointer is (window coordinates) and which buttons it holds: a motion carries how far it moved

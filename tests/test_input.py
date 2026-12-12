@@ -181,6 +181,30 @@ def test_a_holds_release_is_just_released_on_the_next_frame(lamp, hold):
     assert read(lamp, "actions") == ([["ui_right", True], ["ui_right", False]] if hold == "ui_right" else [])
 
 
+@pytest.mark.parametrize("accumulated", [True, False])
+def test_a_hold_and_a_tap_are_just_pressed_and_released_with_accumulated_input_on_or_off(lamp, accumulated):
+    # Games that want every mouse motion turn accumulated input off; Godot then applies an event the moment it's sent.
+    lamp("eval", f"Input.set_use_accumulated_input({str(accumulated).lower()})")
+    lamp("step", "5", "--hold", "ui_right")
+    lamp("step", "3")
+    lamp("step", "2", "--tap", "ui_right")
+    lamp("step", "2")
+    assert read(lamp, "seen") == [
+        ["down", 1], ["just_pressed", 1], ["up", 6], ["just_released", 6],
+        ["down", 9], ["just_pressed", 9], ["up", 10], ["just_released", 10],
+    ]
+    assert read(lamp, "ticks") == [["just_pressed", 1], ["just_released", 6], ["just_pressed", 9], ["just_released", 10]]
+    assert read(lamp, "Input.is_using_accumulated_input()") is accumulated
+
+
+def test_the_games_own_mouse_motion_stays_one_event_at_a_time_with_accumulated_input_off(lamp):
+    lamp("eval", "Input.set_use_accumulated_input(false)")
+    lamp("step", "2", "--hold", "ui_right")
+    lamp("eval", "set('wiggles', 3)")  # three motions sent in the game's next frame, as a real mouse's arrive
+    lamp("step", "1")
+    assert read(lamp, "motions") == 3
+
+
 def test_a_tap_in_a_step_of_one_frame_is_just_released_on_the_next(lamp):
     lamp("step", "1", "--tap", "ui_right")
     lamp("step", "3")
