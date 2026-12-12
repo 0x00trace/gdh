@@ -322,7 +322,15 @@ def test_a_click_by_text_after_a_click_let_go_as_its_step_ended_lands(lamp):
     lamp("step", "1")
     lamp("step", "1", "--click-text", "Play")
     reply = lamp("step", "5", "--click-text", "Start")
-    assert "went to the game at once" in json.dumps(reply)
+    assert "went to it at once" in json.dumps(reply)
+    assert [e[0] for e in read(lamp, "seen")] == ["play", "start"]
+
+
+def test_a_click_by_text_after_a_click_let_go_as_its_step_ended_sees_deferred_changes(lamp):
+    lamp("eval", "set('deferred', true)")
+    lamp("step", "1")
+    lamp("step", "1", "--click-text", "Play")
+    lamp("step", "5", "--click-text", "Start")
     assert [e[0] for e in read(lamp, "seen")] == ["play", "start"]
 
 

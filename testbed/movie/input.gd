@@ -14,6 +14,8 @@ var actions := []
 var _down := false
 var _played := false
 var _started := false
+## Play shows Start at the end of the frame (set_deferred), as a handler that changes scene or fills a container does.
+var deferred := false
 
 @onready var lamp: Polygon2D = $Lamp
 @onready var tone: AudioStreamPlayer = $Tone
@@ -27,7 +29,10 @@ func _ready() -> void:
 	OS.low_processor_usage_mode = "--low-processor" in OS.get_cmdline_user_args()
 	play.pressed.connect(func() -> void:
 		_played = true
-		start.visible = true)
+		if deferred:
+			start.set_deferred("visible", true)
+		else:
+			start.visible = true)
 	start.pressed.connect(func() -> void: _started = true)
 	play.grab_focus()
 
