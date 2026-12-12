@@ -201,6 +201,13 @@ def test_eval_file_isnt_blamed_for_an_earlier_run_of_the_same_file(arena, tmp_pa
     assert reply["ok"] and reply["result"]["value"] == "second", reply
 
 
+def test_eval_file_that_raises_an_error_as_it_is_made_fails(arena, tmp_path):
+    made = tmp_path / "made.gd"
+    made.write_text("extends RefCounted\n\nfunc _init():\n\tpush_error('bad start')\n\nfunc run(scene):\n\treturn 1\n")
+    proc = gdh("live", "eval", "--file", made, "--session", SESSION, check=False)
+    assert proc.returncode != 0 and "raised errors" in proc.stderr
+
+
 def test_an_eval_file_request_waits_as_long_as_gdh_live_eval_file_does():
     from gdh.live import EVAL_FILE_TIMEOUT, reply_timeout
     assert reply_timeout("eval", {"source": "x", "path": "p"}) >= EVAL_FILE_TIMEOUT

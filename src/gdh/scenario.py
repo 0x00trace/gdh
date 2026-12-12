@@ -612,10 +612,6 @@ def recorded_steps(name):
         elif step.get("request") == "eval" and "expr" in step["args"]:
             step = {"eval": step["args"]["expr"], **instance}
         elif step.get("request") == "eval":  # eval --file: the script's text, as it was then
-            if step["args"].get("abandoned"):
-                raise live.LiveError(f"The session can't be saved as a scenario: its eval --file of "
-                                     f"{step['args'].get('path', 'a script')} didn't return within its timeout, so "
-                                     f"what it did after isn't something a scenario can repeat.")
             step = {**step, "timeout": live.reply_timeout("eval", step["args"])}
         steps.append(step)
     return steps

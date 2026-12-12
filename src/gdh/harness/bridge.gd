@@ -755,16 +755,17 @@ func _eval_file(args: Dictionary) -> Dictionary:
 	# Only an error raised while the file's code is running, anywhere down from it, is its: the game's own nodes go on
 	# raising theirs as it waits. Godot names a script made from text by its id, so this run's are its own.
 	var id := "gdscript://%d.gd" % script.get_instance_id()
+	errors.watch(id)  # (from its making on: _init and its variables' initial values are the file's code too)
 	var made: Variant = script.new() if script.can_instantiate() else null
 	if not (made is RefCounted and (made as Object).has_method("run")):
 		if made is Object and not made is RefCounted:
 			(made as Object).free()
-		errors.restore(earlier)
+		errors.watch("")
+		errors.restore(earlier + _named(errors.drain(), script, path))
 		return {"error": "%s needs func run(scene), in a script that extends RefCounted." % path}
 	# run goes on beside this, which waits for it up to args.timeout seconds: one that never returns (an await on a
 	# signal that never comes) gives the session back then. One that never ends without awaiting can't be stopped.
 	var box := {}
-	errors.watch(id)
 	_run_file(made, box)
 	var seconds := float(args.get("timeout", 1800))
 	var deadline := Time.get_ticks_msec() + int(seconds * 1000.0)
@@ -772,10 +773,12 @@ func _eval_file(args: Dictionary) -> Dictionary:
 		await _frame_done
 	var own := errors.watch("")
 	errors.restore(earlier + _named(errors.drain(), script, path))
+	# A run still waiting is abandoned, whatever else it did: it may go on changing the game, so the input log marks it
+	# and a replay refuses the session (restart.py).
+	var waiting := not box.has("value")
 	if own > 0:
-		return {"error": "%s raised errors as it ran: see the errors above." % path}
-	if not box.has("value"):
-		# (abandoned: the input log keeps it, so a replay runs it too, as it may have changed the game already)
+		return {"error": "%s raised errors as it ran: see the errors above." % path, "abandoned": waiting}
+	if waiting:
 		return {"error": "%s didn't return within %s s: its run is still waiting, and gdh has stopped waiting for it."
 				% [path, seconds], "abandoned": true}
 	return {"value": _to_json(box.value)}
