@@ -1357,14 +1357,30 @@ def cmd_tree(args):
 
 
 def cmd_eval(args):
+    if (args.expr is None) == (args.file is None):
+        raise SystemExit("gdh: live eval takes an expression or --file FILE, not both" if args.file
+                         else "gdh: live eval takes an expression, or --file FILE")
     session = load_session(args.session)
-    reply = call(session, "eval", {"expr": args.expr}, instance=args.instance)
+    if args.file is None:
+        reply = call(session, "eval", {"expr": args.expr}, instance=args.instance)
+    else:
+        path = Path(args.file).resolve()
+        try:
+            source = path.read_text()
+        except OSError as e:
+            raise SystemExit(f"gdh: can't read {args.file}: {e.strerror}")
+        # (a file's run can await frames, or simulate a lot: it has longer than an expression to answer)
+        reply = call(session, "eval", {"source": source, "path": str(path)}, instance=args.instance,
+                     timeout=EVAL_FILE_TIMEOUT)
     result = report(reply, args.json)
     if not args.json:
         for prefix, r in each(reply, result):
             print(f"{prefix}{json.dumps(r['value'])}")
     return 0
 
+
+# The most seconds gdh waits for an eval --file's script to return.
+EVAL_FILE_TIMEOUT = 1800
 
 # The most seconds `run --until` lets the game run when --seconds doesn't say, and the seconds between its checks.
 RUN_MOST = 30.0
@@ -1963,8 +1979,12 @@ def add_parsers(sub):
     p.add_argument("--zoom", type=float, help="2D: the zoom (2 is twice as close; default 1)")
     p.add_argument("--release", action="store_true", help="Free gdh's camera: the game's camera is current again")
 
-    p = command("eval", cmd_eval, "Evaluate a Godot expression against the current scene", instance=one)
-    p.add_argument("expr", help="e.g. \"get_node('Player').position\" (inputs: scene, tree, root)")
+    p = command("eval", cmd_eval, "Evaluate a Godot expression against the current scene, or run a GDScript file",
+                instance=one)
+    p.add_argument("expr", nargs="?", help="e.g. \"get_node('Player').position\" (inputs: scene, tree, root)")
+    p.add_argument("--file", metavar="FILE",
+                   help="Run a GDScript file kept anywhere (extends RefCounted, func run(scene)) inside the game, "
+                        "with its classes and autoloads; prints what run returns, as JSON")
 
     p = command("run", cmd_run, "Let every instance run in real time: until pause, for --seconds, or until --until holds",
                 instance=one)

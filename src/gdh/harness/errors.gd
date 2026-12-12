@@ -94,6 +94,23 @@ func drain() -> Array[Dictionary]:
 	return out
 
 
+## Puts back entries taken by drain, ahead of those collected since, as one list again: a repeat of one of them adds
+## to its count.
+func restore(entries: Array[Dictionary]) -> void:
+	_mutex.lock()
+	var since := _entries
+	_entries = []
+	_index = {}
+	for entry in entries + since:
+		var key := "%s|%s|%s" % [entry.type, entry.message, entry.where]
+		if _index.has(key):
+			_entries[_index[key]].count += entry.count
+		else:
+			_index[key] = _entries.size()
+			_entries.append(entry)
+	_mutex.unlock()
+
+
 ## The lines printed since the last drain_output, then clears them: {"output": [line, ...], "output_cut": lines cut}.
 ## A merged repeat reads "line (xN)", and where lines were cut, a line says how many.
 func drain_output() -> Dictionary:

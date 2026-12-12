@@ -42,6 +42,58 @@ def pipe(*requests):
     return [json.loads(line) for line in proc.stdout.splitlines()]
 
 
+SIM = '''extends RefCounted
+# A scratch script kept outside the project: loops, a function of its own, a game class with no @tool.
+
+func run(scene):
+	var rules := ArenaRules.new()
+	var scores := []
+	for hits in 3:
+		scores.append(_bonus(rules.score(hits)))
+	print("simulated %d" % scores.size())
+	return {"scores": scores, "scene": scene.name, "autoload": GameState != null}
+
+
+func _bonus(score: int) -> int:
+	return score + 1
+'''
+
+
+def test_eval_file_runs_a_script_from_outside_the_project_with_the_games_classes(arena, tmp_path):
+    sim = tmp_path / "sim.gd"
+    sim.write_text(SIM)
+    reply = live("eval", "--file", sim)
+    assert reply["result"]["value"] == {"scores": [401, 411, 421], "scene": "Arena", "autoload": True}
+    assert "simulated 3" in reply["output"]
+    assert "errors" not in reply or reply["errors"] == []
+
+
+def test_eval_file_awaits_a_run_that_is_a_coroutine(arena, tmp_path):
+    waits = tmp_path / "waits.gd"
+    waits.write_text("extends RefCounted\n\nfunc run(scene):\n"
+                     "\tvar first := Engine.get_process_frames()\n"
+                     "\tfor i in 3:\n\t\tawait scene.get_tree().process_frame\n"
+                     "\treturn Engine.get_process_frames() - first\n")
+    assert live("eval", "--file", waits)["result"]["value"] == 3
+
+
+def test_eval_file_that_raises_an_error_as_it_runs_fails_and_shows_it(arena, tmp_path):
+    bad = tmp_path / "bad.gd"
+    bad.write_text("extends RefCounted\n\nfunc run(scene):\n\tvar d := {}\n\treturn d.missing.size()\n")
+    proc = gdh("live", "eval", "--file", bad, "--session", SESSION, check=False)
+    assert proc.returncode != 0
+    assert "missing" in proc.stderr and f"{bad}:5" in proc.stderr  # (the line in the file)
+
+
+def test_eval_file_that_doesnt_compile_fails_and_says_where(arena, tmp_path):
+    broken = tmp_path / "broken.gd"
+    broken.write_text("extends RefCounted\n\nfunc run(scene):\n\treturn nope(\n")
+    proc = gdh("live", "eval", "--file", broken, "--session", SESSION, check=False)
+    assert proc.returncode != 0
+    assert f"{broken}:4" in proc.stderr and "compile" in proc.stderr
+    assert value("1 + 1") == 2  # (the session carries on)
+
+
 def test_eval_reaches_engine_singletons(arena):
     assert value("Engine.get_physics_ticks_per_second()") == 60
 

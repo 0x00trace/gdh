@@ -295,7 +295,7 @@ func _handle(item: Dictionary) -> void:
 		"audio":
 			result = listener.command(args)
 		"eval":
-			result = _cmd_eval(args)
+			result = await _eval_file(args) if args.has("source") else _cmd_eval(args)
 		"run":
 			_set_held(false)
 			result = _status()
@@ -734,6 +734,46 @@ func _cmd_eval(args: Dictionary) -> Dictionary:
 	if expression.has_execute_failed():
 		return {"error": "Evaluation failed: %s" % Expressions.explain(expression.get_error_text(), text, scene)}
 	return {"value": _to_json(value)}
+
+
+## args: source (a GDScript's text) and path (the file it came from, which may be outside the project). Compiles it as
+## one of the game's scripts, so it names the game's classes, autoloads and engine singletons, makes one (it extends
+## RefCounted) and calls its run(scene) with the current scene, awaiting it when it's a coroutine: frames go on while
+## it waits, held or running as gdh left the game. {"value": what run returned} as JSON, or {"error"} when it doesn't
+## compile or raises an error as it runs; the reply's errors say which, with the file's lines.
+func _eval_file(args: Dictionary) -> Dictionary:
+	var path := str(args.get("path", "script"))
+	var earlier := errors.drain()  # Raised before the script: kept apart, so they aren't blamed on it.
+	var script := GDScript.new()
+	script.source_code = str(args.source)
+	var err := script.reload()
+	if err != OK:
+		errors.restore(earlier + _named(errors.drain(), script, path))
+		return {"error": "%s didn't compile (%s): see the errors above." % [path, error_string(err)]}
+	var made: Variant = script.new() if script.can_instantiate() else null
+	if not (made is RefCounted and (made as Object).has_method("run")):
+		if made is Object and not made is RefCounted:
+			(made as Object).free()
+		errors.restore(earlier)
+		return {"error": "%s needs func run(scene), in a script that extends RefCounted." % path}
+	var value: Variant = await made.run(get_tree().current_scene)
+	var raised := _named(errors.drain(), script, path)
+	errors.restore(earlier + raised)
+	if raised.any(func(e: Dictionary) -> bool: return e.type != "warning"):
+		return {"error": "%s raised errors as it ran: see the errors above." % path}
+	return {"value": _to_json(value)}
+
+
+## Error entries with the file a script came from where Godot names the script by its id ("gdscript://ID.gd"), as it
+## does a script made from text, so its errors and backtraces point at the file's lines.
+static func _named(entries: Array[Dictionary], script: GDScript, path: String) -> Array[Dictionary]:
+	var id := "gdscript://%d.gd" % script.get_instance_id()
+	for entry in entries:
+		entry.where = str(entry.where).replace(id, path)
+		if entry.has("backtrace"):
+			entry.backtrace = (entry.backtrace as Array).map(func(frame: Variant) -> String:
+				return str(frame).replace(id, path))
+	return entries
 
 
 ## The input names and their values for expressions in text: [names, values]. "scene" is the second.
